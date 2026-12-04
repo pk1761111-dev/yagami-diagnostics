@@ -6,9 +6,13 @@ import { Empty, ErrorBox, Field, Icon, Loading, Modal, Stat, useLoad, useToast }
 
 // ---------------------------------------------------------------- labels
 export const SALE_STATUS: Record<string, string> = {
-  packed: 'Packed', shipped: 'Shipped', delivered: 'Delivered · paisa baaki', rto: 'RTO wapas', credited: 'Paisa aa gaya', cancelled: 'Cancelled',
+  packed: 'Packed', shipped: 'Shipped', delivered: 'Delivered', rto: 'RTO wapas', cancelled: 'Cancelled',
 };
-const STATUS_TONE: Record<string, string> = { packed: 'blue', shipped: 'orange', delivered: 'red', rto: '', credited: 'green', cancelled: '' };
+const STATUS_TONE: Record<string, string> = { packed: 'blue', shipped: 'orange', delivered: 'blue', rto: '', cancelled: '' };
+/** Payment badge: separate from where the goods are. */
+const payBadge = (s: any) => s.credited_at
+  ? <span className="badge green">✅ Paisa aaya · {s.credit_method === 'cash' ? 'Cash' : 'Online'}</span>
+  : s.on_hold ? <span className={`badge ${s.is_late ? 'red' : 'orange'}`}>{s.is_late ? '🔴 Late · paisa nahi aaya' : '⏳ Paisa baaki'}</span> : null;
 const PAY_MODE: Record<string, string> = { cod: 'COD', prepaid: 'Prepaid', credit: 'Udhaar / Dealer' };
 const CHANNEL: Record<string, string> = { shiprocket: 'Shiprocket', dealer: 'Dealer', counter: 'Counter', other: 'Other' };
 const MOVE: Record<string, string> = { stock_in: 'Stock In', sale: 'Sale', return: 'Wapas', adjust: 'Correction' };
@@ -17,7 +21,7 @@ const qtyFmt = (v: any) => String(Number(v ?? 0));
 
 export function Inventory() {
   const [params, setParams] = useSearchParams();
-  const tab = params.get('tab') === 'orders' ? 'orders' : 'stock';
+  const tab = ['orders', 'check'].includes(params.get('tab') ?? '') ? params.get('tab')! : 'stock';
   const { data: sum, reload: reloadSum } = useLoad(() => api.get('/inventory/summary'), []);
   const [tick, setTick] = useState(0);
   const refresh = () => { reloadSum(); setTick((t) => t + 1); };
@@ -36,6 +40,16 @@ export function Inventory() {
         <h1>Inventory</h1>
         <button className="btn primary" onClick={() => setNewSale(true)}><Icon name="box" size={20} /> Maal bhejo</button>
       </div>
+      {sum?.watch?.missing_n > 0 && (
+        <button className="alert err" style={{ display: 'block', width: '100%', textAlign: 'left', cursor: 'pointer' }} onClick={() => setTab('check')}>
+          ⚠️ Missing maal: {sum.watch.missing_n} item · {money(sum.watch.missing_amt)} — dekhne ke liye dabaiye
+        </button>
+      )}
+      {sum?.watch?.check_due && sum.watch.products > 0 && (
+        <button className="alert warn" style={{ display: 'block', width: '100%', textAlign: 'left', cursor: 'pointer' }} onClick={() => setTab('check')}>
+          📋 Weekly stock ginti baaki hai{sum.watch.last_check ? ` · pichhli ${dateOnly(sum.watch.last_check)}` : ''}
+        </button>
+      )}
       {sum && (
         <div className="grid stats mb">
           <Stat label="Stock ki value" value={money(sum.stock.stock_value)} sub={`${sum.stock.items} items${num(sum.stock.cost_value) ? ` · kharid ${money(sum.stock.cost_value)}` : ''}`} tone="yellow" />
@@ -49,8 +63,9 @@ export function Inventory() {
       <div className="tabs">
         <button className={tab === 'stock' ? 'on' : ''} onClick={() => setTab('stock')}>Stock</button>
         <button className={tab === 'orders' ? 'on' : ''} onClick={() => setTab('orders', { status: 'hold' })}>Orders · Hold</button>
+        <button className={tab === 'check' ? 'on' : ''} onClick={() => setTab('check')}>Ginti{sum?.watch?.missing_n ? ` · ⚠️${sum.watch.missing_n}` : ''}</button>
       </div>
-      {tab === 'stock' ? <StockTab tick={tick} onChange={refresh} /> : <OrdersTab tick={tick} onChange={refresh} />}
+      {tab === 'stock' ? <StockTab tick={tick} onChange={refresh} /> : tab === 'orders' ? <OrdersTab tick={tick} onChange={refresh} /> : <CountTab tick={tick} onChange={refresh} />}
       {newSale && <SaleNew onClose={() => setNewSale(false)} onDone={() => { setNewSale(false); setTab('orders', { status: 'hold' }); refresh(); }} />}
     </div>
   );
@@ -296,18 +311,19 @@ function OrdersTab({ tick, onChange }: { tick: number; onChange: () => void }) {
           <div className="list">
             {data.sales.map((s: any) => (
               <div key={s.id} className="row" style={{ cursor: 'pointer' }} onClick={() => setOpen(s.id)}>
-                <div className={`urgency ${s.is_late ? 'u4' : s.status === 'delivered' ? 'u3' : s.status === 'credited' ? 'u1' : 'u2'}`} />
+                <div className={`urgency ${s.is_late ? 'u4' : s.on_hold && s.status === 'delivered' ? 'u3' : s.on_hold ? 'u2' : 'u1'}`} />
                 <div className="grow">
                   <div className="title">{s.party_name}</div>
                   <div className="meta">{s.sale_no} · {(s.items ?? []).map((i: any) => `${i.name} ×${qtyFmt(i.qty)}`).join(', ')}</div>
                   <div className="badges">
-                    <span className={`badge ${s.is_late ? 'red' : STATUS_TONE[s.status]}`}>{s.is_late ? 'Late · paisa nahi aaya' : SALE_STATUS[s.status]}</span>
+                    <span className={`badge ${STATUS_TONE[s.status]}`}>{SALE_STATUS[s.status]}</span>
+                    {payBadge(s)}
                     <span className="badge">{PAY_MODE[s.pay_mode]}</span>
                     {s.city && <span className="badge">{s.city}</span>}
                   </div>
                 </div>
                 <div className="right">
-                  <div className={`money ${s.status === 'credited' ? 'green' : ['rto', 'cancelled'].includes(s.status) ? '' : 'yellow'}`}>{money(s.total)}</div>
+                  <div className={`money ${s.credited_at ? 'green' : s.on_hold ? 'yellow' : ''}`}>{money(s.total)}</div>
                   <div className="muted small">{dateOnly(s.created_at)}</div>
                 </div>
               </div>
@@ -399,6 +415,7 @@ function SaleDetail({ id, onClose, onChange }: { id: string; onClose: () => void
   const [credit, setCredit] = useState(false);
   const [ship, setShip] = useState(false);
   const s = data?.sale;
+  const prepaidWaiting = s?.pay_mode === 'prepaid' && !s?.credited_at;
   const done = () => { reload(); onChange(); };
   const move = async (status: string, extra: any = {}) => {
     const ask = { rto: 'RTO mark karein? Maal wapas stock mein jud jayega.', cancelled: 'Order cancel karein? Maal wapas stock mein jud jayega.' }[status as 'rto'];
@@ -409,16 +426,17 @@ function SaleDetail({ id, onClose, onChange }: { id: string; onClose: () => void
     ['Packed · stock se nikla', s.packed_at], ['Shipped', s.shipped_at], ['Delivered', s.delivered_at],
     ...(s.returned_at ? [['RTO · maal wapas aaya', s.returned_at] as [string, string]] : []),
     ...(s.cancelled_at ? [['Cancelled', s.cancelled_at] as [string, string]] : []),
-    ['Paisa bank mein aaya', s.credited_at],
+    ['Paisa aaya', s.credited_at],
   ] : [];
   return (
     <Modal title={s ? `${s.sale_no} · ${s.party_name}` : 'Order'} onClose={onClose}>
       {loading && !data ? <Loading /> : error ? <ErrorBox msg={error} /> : (
         <>
           {s.is_late && <div className="alert err">Delivered hue kaafi din ho gaye, paisa abhi tak credit nahi hua.</div>}
-          {['packed', 'shipped', 'delivered'].includes(s.status) && <div className="alert warn small">⏳ Hold: {money(s.total)} · bank credit (UTR) aane tak</div>}
+          {s.on_hold && <div className="alert warn small">⏳ Hold: {money(s.total)} · {s.pay_mode === 'cod' ? 'COD – online UTR aane tak' : 'payment aane tak (online = UTR, cash = bina UTR)'}</div>}
+          {s.pay_mode === 'prepaid' && !s.credited_at && ['packed'].includes(s.status) && <div className="alert info small">Prepaid: pehle payment daaliye, uske baad hi Shipped / Delivered hoga.</div>}
           <dl className="kv">
-            <dt>Status</dt><dd><span className={`badge ${STATUS_TONE[s.status]}`}>{SALE_STATUS[s.status]}</span></dd>
+            <dt>Status</dt><dd><span className={`badge ${STATUS_TONE[s.status]}`}>{SALE_STATUS[s.status]}</span> {payBadge(s)}</dd>
             <dt>Payment</dt><dd>{PAY_MODE[s.pay_mode]} · {CHANNEL[s.channel]}</dd>
             {s.party_mobile && <><dt>Mobile</dt><dd><a href={`tel:${s.party_mobile}`}>{s.party_mobile}</a></dd></>}
             {s.city && <><dt>Kahan gaya</dt><dd>{s.city}</dd></>}
@@ -441,9 +459,9 @@ function SaleDetail({ id, onClose, onChange }: { id: string; onClose: () => void
               </tbody>
             </table>
           </div>
-          {s.status === 'credited' && (
+          {s.credited_at && (
             <div className="alert info mt small">
-              ✅ {money(s.credit_amount)} aaya · UTR <b>{s.credit_utr}</b> · {dateOnly(s.credit_date)} · {s.credited_by_name}
+              ✅ {money(s.credit_amount)} aaya · {s.credit_utr ? <>Online · UTR <b>{s.credit_utr}</b></> : <b>Cash</b>} · {dateOnly(s.credit_date)} · {s.credited_by_name}
               {num(s.credit_amount) < num(s.total) && <div style={{ color: 'var(--red)' }}>{money(num(s.total) - num(s.credit_amount))} kam aaya</div>}
             </div>
           )}
@@ -459,13 +477,13 @@ function SaleDetail({ id, onClose, onChange }: { id: string; onClose: () => void
           {s.note && <p className="muted small" style={{ whiteSpace: 'pre-wrap' }}>{s.note}</p>}
 
           <div className="btn-row mt">
-            {s.status === 'packed' && <button className="btn sm primary" onClick={() => setShip(true)}>Shipped</button>}
-            {['packed', 'shipped'].includes(s.status) && <button className="btn sm" onClick={() => move('delivered')}>Delivered</button>}
-            {['packed', 'shipped', 'delivered'].includes(s.status) && manager && !(s.pay_mode === 'cod' && s.status !== 'delivered') && (
+            {s.status === 'packed' && !prepaidWaiting && <button className="btn sm primary" onClick={() => setShip(true)}>Shipped</button>}
+            {['packed', 'shipped'].includes(s.status) && !prepaidWaiting && <button className="btn sm" onClick={() => move('delivered')}>Delivered</button>}
+            {s.on_hold && manager && !(s.pay_mode === 'cod' && s.status !== 'delivered') && (
               <button className="btn sm primary" onClick={() => setCredit(true)}><Icon name="rupee" size={16} /> Paisa aa gaya</button>
             )}
             {['shipped', 'delivered'].includes(s.status) && <button className="btn sm danger" onClick={() => move('rto')}>RTO</button>}
-            {s.status === 'packed' && manager && <button className="btn sm danger" onClick={() => move('cancelled')}>Cancel</button>}
+            {s.status === 'packed' && manager && !s.credited_at && <button className="btn sm danger" onClick={() => move('cancelled')}>Cancel</button>}
           </div>
           {ship && <ShipForm s={s} onClose={() => setShip(false)} onSave={(x) => move('shipped', x)} />}
           {credit && <CreditForm s={s} onClose={() => setCredit(false)} onDone={() => { setCredit(false); done(); }} />}
@@ -491,7 +509,8 @@ function ShipForm({ s, onClose, onSave }: { s: any; onClose: () => void; onSave:
 
 function CreditForm({ s, onClose, onDone }: { s: any; onClose: () => void; onDone: () => void }) {
   const toast = useToast();
-  const [f, setF] = useState({ amount: String(num(s.total)), utr: '', credit_date: todayIST(), note: '' });
+  const cod = s.pay_mode === 'cod';
+  const [f, setF] = useState({ amount: String(num(s.total)), method: 'online', utr: '', credit_date: todayIST(), note: '' });
   const [busy, setBusy] = useState(false);
   const set = (k: string) => (e: any) => setF({ ...f, [k]: e.target.value });
   const short = num(s.total) - num(f.amount);
@@ -501,16 +520,150 @@ function CreditForm({ s, onClose, onDone }: { s: any; onClose: () => void; onDon
     try { await api.post(`/inventory/sales/${s.id}/credit`, f); toast('Paisa credit · Hold khatam'); onDone(); } catch (err: any) { toast(err.message, 'err'); } finally { setBusy(false); }
   };
   return (
-    <Modal title="Paisa bank mein aaya" onClose={onClose}>
-      <p className="muted small" style={{ marginTop: -8 }}>Bank statement / Shiprocket COD remittance dekh kar hi bhariye.</p>
+    <Modal title="Paisa aaya" onClose={onClose}>
+      <div className="chips mb">
+        <button type="button" className={`chip ${f.method === 'online' ? 'on' : ''}`} onClick={() => setF({ ...f, method: 'online' })}>Online (UPI / bank)</button>
+        {!cod && <button type="button" className={`chip ${f.method === 'cash' ? 'on' : ''}`} onClick={() => setF({ ...f, method: 'cash', utr: '' })}>Cash</button>}
+      </div>
+      <p className="muted small" style={{ marginTop: -4 }}>{cod ? 'COD ka paisa Shiprocket se bank mein aata hai – remittance / bank statement se UTR daaliye.' : f.method === 'online' ? 'Bank statement dekh kar UTR daaliye.' : 'Cash haath mein mila – UTR ki zaroorat nahi.'}</p>
       <form onSubmit={submit}>
         <Field label="Kitna aaya (₹)" required><input className="input" inputMode="decimal" value={f.amount} onChange={set('amount')} required /></Field>
         {short > 0 && <div className="hint warn mb">Bill se {money(short)} kam – owner ko alert jayega</div>}
-        <Field label="UTR / transaction no." required><input className="input" value={f.utr} onChange={set('utr')} required minLength={4} /></Field>
-        <Field label="Bank mein kab aaya" required><input className="input" type="date" value={f.credit_date} onChange={set('credit_date')} required max={todayIST()} /></Field>
+        {f.method === 'online' && <Field label="UTR / transaction no." required><input className="input" value={f.utr} onChange={set('utr')} required minLength={4} /></Field>}
+        <Field label={f.method === 'online' ? 'Bank mein kab aaya' : 'Cash kab mila'} required><input className="input" type="date" value={f.credit_date} onChange={set('credit_date')} required max={todayIST()} /></Field>
         <Field label="Note"><input className="input" value={f.note} onChange={set('note')} /></Field>
         <button className="btn primary block" disabled={busy}>{busy ? 'Saving…' : 'Confirm · Hold hatao'}</button>
       </form>
+    </Modal>
+  );
+}
+
+// ---------------------------------------------------------------- weekly count tab
+function CountTab({ tick, onChange }: { tick: number; onChange: () => void }) {
+  const { user } = useSession();
+  const toast = useToast();
+  const owner = user!.role === 'owner';
+  const manager = owner || user!.role === 'staff3';
+  const [show, setShow] = useState<'open' | 'all'>('open');
+  const { data, error, loading, reload } = useLoad(() => api.get(`/inventory/discrepancies?status=${show}`), [show, tick]);
+  const { data: checks, reload: reloadChecks } = useLoad(() => api.get('/inventory/stock-checks'), [tick]);
+  const [counting, setCounting] = useState(false);
+  const done = () => { reload(); reloadChecks(); onChange(); };
+  const resolve = async (d: any, action: 'found' | 'write_off') => {
+    const note = prompt(action === 'found' ? 'Kahan mila / kya hua?' : `Write off ka kaaran (${Math.abs(num(d.diff))} ${d.unit} stock se ${num(d.diff) < 0 ? 'ghat' : 'badh'} jayega)`);
+    if (!note || note.trim().length < 3) return;
+    try { await api.post(`/inventory/discrepancies/${d.id}/resolve`, { action, note }); toast(action === 'found' ? 'Mil gaya mark' : 'Write off ho gaya'); done(); } catch (e: any) { toast(e.message, 'err'); }
+  };
+  const last = checks?.checks?.[0];
+  const rows: any[] = data?.discrepancies ?? [];
+  const missingValue = rows.filter((d) => d.status === 'open' && num(d.diff) < 0).reduce((a, d) => a + num(d.value), 0);
+  return (
+    <>
+      <div className="card mb">
+        <div className="card-head"><h3>Weekly stock ginti</h3></div>
+        <p className="muted small" style={{ marginTop: 0 }}>
+          Har hafte godown ka maal gin kar daaliye. Ginne wale ko app ki quantity nahi dikhti. Jo kam nikle, wo Missing list mein tab tak rahega jab tak "Mil gaya" ya Owner "Write off" na kare, aur uska alert roz aayega.
+        </p>
+        <div className="muted small mb">{last ? <>Pichhli ginti: <b>{last.check_no}</b> · {dateTime(last.created_at)} · {last.counted_by_name}{num(last.short_value) > 0 && <span style={{ color: 'var(--red)' }}> · {money(last.short_value)} kam</span>}</> : 'Abhi tak koi ginti nahi hui.'}</div>
+        <button className="btn primary block" onClick={() => setCounting(true)}>📋 Nayi ginti shuru karo</button>
+      </div>
+      <div className="filters">
+        <button className={`chip ${show === 'open' ? 'on' : ''}`} onClick={() => setShow('open')}>⚠️ Missing / fark (khula)</button>
+        <button className={`chip ${show === 'all' ? 'on' : ''}`} onClick={() => setShow('all')}>Sab history</button>
+      </div>
+      {error && <ErrorBox msg={error} />}
+      {show === 'open' && missingValue > 0 && <div className="alert err">Kul missing: {money(missingValue)}</div>}
+      <div className="card" style={{ padding: '4px 14px' }}>
+        {loading && !data ? <Loading /> : rows.length === 0 ? <Empty>{show === 'open' ? 'Koi missing maal nahi ✅' : 'Koi record nahi'}</Empty> : (
+          <div className="list">
+            {rows.map((d) => (
+              <div key={d.id} className="row" style={{ alignItems: 'flex-start' }}>
+                <div className={`urgency ${d.status !== 'open' ? 'u1' : num(d.diff) < 0 ? 'u4' : 'u2'}`} />
+                <div className="grow">
+                  <div className="title">{d.name}</div>
+                  <div className="meta">{d.check_no} · {d.counted_by_name} · {dateOnly(d.created_at)}{d.status === 'open' && d.age_days > 0 ? ` · ${d.age_days} din se` : ''}</div>
+                  <div className="badges">
+                    <span className={`badge ${num(d.diff) < 0 ? 'red' : 'blue'}`}>{num(d.diff) < 0 ? `${Math.abs(num(d.diff))} ${d.unit} missing` : `${num(d.diff)} ${d.unit} zyada`}</span>
+                    {d.status === 'found' && <span className="badge green">Mil gaya</span>}
+                    {d.status === 'written_off' && <span className="badge">Write off</span>}
+                  </div>
+                  {d.resolution && <div className="muted small" style={{ marginTop: 4 }}>{d.resolved_by_name}: {d.resolution}</div>}
+                  {d.status === 'open' && manager && (
+                    <div className="btn-row" style={{ marginTop: 8 }}>
+                      <button className="btn sm" onClick={() => resolve(d, 'found')}>{num(d.diff) < 0 ? 'Mil gaya' : 'Ginti galat thi'}</button>
+                      {owner && <button className="btn sm danger" onClick={() => resolve(d, 'write_off')}>Write off</button>}
+                    </div>
+                  )}
+                </div>
+                <div className="right"><div className={`money ${d.status === 'open' && num(d.diff) < 0 ? 'red' : ''}`}>{money(d.value)}</div></div>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+      {counting && <CountSheet onClose={() => setCounting(false)} onDone={() => { setCounting(false); done(); }} />}
+    </>
+  );
+}
+
+function CountSheet({ onClose, onDone }: { onClose: () => void; onDone: () => void }) {
+  const toast = useToast();
+  const { data, loading } = useLoad(() => api.get('/inventory/stock-checks/sheet'), []);
+  const [counts, setCounts] = useState<Record<string, string>>({});
+  const [note, setNote] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [result, setResult] = useState<any>(null);
+  const products: any[] = data?.products ?? [];
+  const filled = products.filter((p) => (counts[p.id] ?? '').trim() !== '').length;
+  const submit = async () => {
+    if (filled < products.length && !confirm(`${products.length - filled} item abhi gine nahi gaye. Sirf gine hue items bhejein?`)) return;
+    if (!filled) return toast('Kam se kam ek item giniye', 'err');
+    setBusy(true);
+    try {
+      const lines = products.filter((p) => (counts[p.id] ?? '').trim() !== '').map((p) => ({ product_id: p.id, counted_qty: counts[p.id].trim() }));
+      setResult(await api.post('/inventory/stock-checks', { lines, note }));
+    } catch (e: any) { toast(e.message, 'err'); } finally { setBusy(false); }
+  };
+  if (result) {
+    const short = result.differences.filter((d: any) => d.diff < 0);
+    return (
+      <Modal title={`Ginti ${result.check.check_no} ho gayi`} onClose={onDone}>
+        {result.differences.length === 0 ? <div className="alert info">✅ Sab sahi – koi fark nahi.</div> : (
+          <>
+            {short.length > 0 && <div className="alert err">⚠️ {short.length} item missing · {money(result.check.short_value)}. Owner ko alert chala gaya.</div>}
+            <div className="list">
+              {result.differences.map((d: any) => (
+                <div key={d.name} className="row"><div className="grow"><div className="title">{d.name}</div></div>
+                  <span className={`badge ${d.diff < 0 ? 'red' : 'blue'}`}>{d.diff < 0 ? `${Math.abs(d.diff)} ${d.unit} missing` : `${d.diff} ${d.unit} zyada`}</span></div>
+              ))}
+            </div>
+          </>
+        )}
+        {result.found.length > 0 && <div className="alert info small mt">Mil gaya: {result.found.join(', ')}</div>}
+        <button className="btn primary block mt" onClick={onDone}>Theek hai</button>
+      </Modal>
+    );
+  }
+  return (
+    <Modal title="Stock ginti" onClose={onClose}>
+      <p className="muted small" style={{ marginTop: -8 }}>Godown mein jitna maal <b>sach mein</b> hai, wahi likhiye. Hold / bheja hua maal mat giniye.</p>
+      {loading ? <Loading /> : products.length === 0 ? <Empty>Pehle items jodiye.</Empty> : (
+        <>
+          <div className="muted small mb">{filled} / {products.length} gine</div>
+          {products.map((p) => (
+            <div key={p.id} className="row" style={{ minHeight: 0, padding: '8px 0' }}>
+              <div className="grow">
+                <div className="title" style={{ fontSize: 15 }}>{p.name}</div>
+                <div className="meta">{p.sku}{p.location ? ` · ${p.location}` : ''}</div>
+              </div>
+              <input className="input" style={{ width: 110, minHeight: 44 }} inputMode="decimal" placeholder={p.unit} aria-label={`${p.name} count`}
+                value={counts[p.id] ?? ''} onChange={(e) => setCounts({ ...counts, [p.id]: e.target.value })} />
+            </div>
+          ))}
+          <Field label="Note" className="mt"><input className="input" value={note} onChange={(e) => setNote(e.target.value)} /></Field>
+          <button className="btn primary block" disabled={busy} onClick={submit}>{busy ? 'Saving…' : 'Ginti jama karo'}</button>
+        </>
+      )}
     </Modal>
   );
 }

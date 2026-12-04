@@ -31,7 +31,7 @@ export async function activity(db: Db, customerId: string, userId: string | null
 // Owner their own alert are skipped so nothing arrives twice.
 // ---------------------------------------------------------------------------
 const ALREADY_NOTIFIED = new Set(['payment.record', 'payment.verified', 'payment.deleted']);
-const WATCHED = /^(stock|sale|product|payment)\.|^order\.update$/;
+const WATCHED = /^(stock|sale|product|payment|missing)\.|^order\.update$/;
 
 const rs = (v: unknown) => `₹${Number(v ?? 0).toLocaleString('en-IN')}`;
 const n = (v: unknown) => String(Number(v ?? 0));
@@ -86,12 +86,18 @@ async function tellOwner(d: Db, a: { actor: string | null; action: string; entit
       body = items.map((i) => `${i.name} ×${n(i.qty)} @ ${rs(i.unit_price)}${Number(i.unit_price) < Number(i.list_price) ? ` (rate ${rs(i.list_price)})` : ''}`).join(', ');
       high = items.some((i) => Number(i.unit_price) < Number(i.list_price));
     } else if (a.action === 'sale.credit') {
-      body = `${rs(x.credit_amount)} · UTR ${x.credit_utr}`;
+      body = `${rs(x.credit_amount)} · ${x.credit_utr ? `online UTR ${x.credit_utr}` : 'CASH'}`;
       high = true;
     } else {
       body = s.city ?? '';
       high = a.action === 'sale.rto' || a.action === 'sale.cancelled';
     }
+  } else if (a.entity === 'missing') {
+    const p = (await d.query(`SELECT p.name, p.unit FROM stock_discrepancies sd JOIN products p ON p.id=sd.product_id WHERE sd.id=$1`, [a.id])).rows[0] ?? {};
+    title = `${a.action === 'missing.found' ? 'Missing maal "mil gaya" mark' : 'Missing maal write off'}: ${p.name} ${n(b.diff)} ${p.unit}`;
+    body = a.reason ?? '';
+    high = true;
+    link = '/inventory?tab=check';
   } else if (a.entity === 'payment') {
     const p = (await d.query(`SELECT p.amount, c.name FROM payments p JOIN customers c ON c.id=p.customer_id WHERE p.id=$1`, [a.id])).rows[0] ?? {};
     title = `Payment ${a.action.replace('payment.', '').replace('_', ' ')}: ${rs(p.amount)} – ${p.name}`;

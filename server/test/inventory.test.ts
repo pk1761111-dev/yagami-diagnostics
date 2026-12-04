@@ -101,7 +101,9 @@ describe('stock value and selling below the master rate', () => {
     const before = await summary();
     const r = await s3.post(`/api/inventory/sales/${sale.id}/credit`, { amount: 450, utr: 'UTR123456', credit_date: istToday() });
     expect(r.status).toBe(200);
-    expect(r.body.sale.status).toBe('credited');
+    expect(r.body.sale.status).toBe('delivered');
+    expect(r.body.sale.credited_at).toBeTruthy();
+    expect(r.body.sale.on_hold).toBe(false);
     const after = await summary();
     expect(Number(after.hold.amount)).toBe(Number(before.hold.amount) - 450);
     expect(after.month.credited).toBe('450.00');
@@ -223,5 +225,103 @@ describe('Manager login: full access, Owner is notified of every stock/payment c
     const p = (await owner.post('/api/inventory/products', { name: 'Low Test', sale_rate: 10, opening_qty: 3, min_stock: 2 })).body.product;
     await owner.post('/api/inventory/sales', { party_name: 'Test Party', items: [{ product_id: p.id, qty: 1 }] });
     expect((await notes(ids.mg, 'low_stock')).length).toBeGreaterThan(0);
+  });
+});
+
+describe('payment rules: COD online only, cash needs no UTR, prepaid pays first', () => {
+  let item: any;
+  beforeAll(async () => {
+    item = (await owner.post('/api/inventory/products', { name: 'Rule Harness', sale_rate: 300, opening_qty: 50 })).body.product;
+  });
+  const sell = async (pay_mode: string) => (await s1.post('/api/inventory/sales', { party_name: 'Rule Party', pay_mode, items: [{ product_id: item.id, qty: 1 }] })).body.sale;
+
+  it('COD stays on hold until an online UTR is entered; cash is refused for COD', async () => {
+    const s = await sell('cod');
+    await s1.post(`/api/inventory/sales/${s.id}/status`, { status: 'delivered' });
+    expect((await owner.get(`/api/inventory/sales/${s.id}`)).body.sale.on_hold).toBe(true);
+    expect((await owner.post(`/api/inventory/sales/${s.id}/credit`, { amount: 300, method: 'cash', credit_date: istToday() })).status).toBe(409);
+    expect((await owner.post(`/api/inventory/sales/${s.id}/credit`, { amount: 300, method: 'online', credit_date: istToday() })).status).toBe(400);
+    expect((await owner.post(`/api/inventory/sales/${s.id}/credit`, { amount: 300, method: 'online', utr: 'CODUTR77', credit_date: istToday() })).status).toBe(200);
+    expect((await owner.get(`/api/inventory/sales/${s.id}`)).body.sale.on_hold).toBe(false);
+  });
+
+  it('cash payment needs no UTR', async () => {
+    const s = await sell('credit');
+    await s1.post(`/api/inventory/sales/${s.id}/status`, { status: 'delivered' });
+    const r = await owner.post(`/api/inventory/sales/${s.id}/credit`, { amount: 300, method: 'cash', credit_date: istToday() });
+    expect(r.status).toBe(200);
+    expect(r.body.sale.credit_method).toBe('cash');
+    expect(r.body.sale.credit_utr).toBeNull();
+  });
+
+  it('prepaid cannot be shipped or delivered until the payment is in', async () => {
+    const s = await sell('prepaid');
+    expect((await s1.post(`/api/inventory/sales/${s.id}/status`, { status: 'shipped' })).status).toBe(409);
+    expect((await s1.post(`/api/inventory/sales/${s.id}/status`, { status: 'delivered' })).status).toBe(409);
+    expect((await owner.post(`/api/inventory/sales/${s.id}/credit`, { amount: 300, method: 'online', utr: 'PREPAID01', credit_date: istToday() })).status).toBe(200);
+    expect((await s1.post(`/api/inventory/sales/${s.id}/status`, { status: 'shipped', awb: 'AWBP1' })).status).toBe(200);
+    expect((await s1.post(`/api/inventory/sales/${s.id}/status`, { status: 'delivered' })).status).toBe(200);
+    expect((await owner.post(`/api/inventory/sales/${s.id}/status`, { status: 'cancelled' })).status).toBe(409);
+  });
+});
+
+describe('weekly stock count and missing goods', () => {
+  let a: any, b: any;
+  const open = async () => (await owner.get('/api/inventory/discrepancies')).body.discrepancies;
+  beforeAll(async () => {
+    a = (await owner.post('/api/inventory/products', { name: 'Count A', sale_rate: 200, opening_qty: 10 })).body.product;
+    b = (await owner.post('/api/inventory/products', { name: 'Count B', sale_rate: 50, opening_qty: 4 })).body.product;
+  });
+
+  it('the count sheet never shows the app quantity', async () => {
+    const sheet = (await s1.get('/api/inventory/stock-checks/sheet')).body.products;
+    expect(sheet.length).toBeGreaterThan(0);
+    expect(sheet[0].stock_qty).toBeUndefined();
+  });
+
+  it('missing goods raise a high alert and stay open', async () => {
+    const r = await s1.post('/api/inventory/stock-checks', { lines: [{ product_id: a.id, counted_qty: 8 }, { product_id: b.id, counted_qty: 4 }] });
+    expect(r.status).toBe(201);
+    expect(r.body.differences).toHaveLength(1);
+    expect(r.body.check.short_value).toBe('400.00');
+    const o = (await open()).filter((d: any) => d.product_id === a.id);
+    expect(o).toHaveLength(1);
+    expect(o[0].value).toBe('400.00');
+    expect((await notes(ids.owner, 'stock_missing')).length).toBeGreaterThan(0);
+    const sum = (await owner.get('/api/inventory/summary')).body.watch;
+    expect(sum.missing_n).toBeGreaterThan(0);
+    expect(sum.check_due).toBe(false);
+  });
+
+  it('counting the same shortage again does not report it twice', async () => {
+    const r = await s1.post('/api/inventory/stock-checks', { lines: [{ product_id: a.id, counted_qty: 8 }] });
+    expect(r.body.differences).toHaveLength(0);
+    expect((await open()).filter((d: any) => d.product_id === a.id)).toHaveLength(1);
+  });
+
+  it('counting it all back closes the open difference automatically', async () => {
+    const r = await s1.post('/api/inventory/stock-checks', { lines: [{ product_id: a.id, counted_qty: 10 }] });
+    expect(r.body.found).toContain('Count A');
+    expect((await open()).filter((d: any) => d.product_id === a.id)).toHaveLength(0);
+  });
+
+  it('only the Owner can write off; write off corrects the stock', async () => {
+    await s1.post('/api/inventory/stock-checks', { lines: [{ product_id: b.id, counted_qty: 1 }] });
+    const d = (await open()).find((x: any) => x.product_id === b.id);
+    expect((await s1.post(`/api/inventory/discrepancies/${d.id}/resolve`, { action: 'write_off', note: 'chori' })).status).toBe(403);
+    expect((await s3.post(`/api/inventory/discrepancies/${d.id}/resolve`, { action: 'write_off', note: 'chori' })).status).toBe(403);
+    expect((await owner.post(`/api/inventory/discrepancies/${d.id}/resolve`, { action: 'write_off', note: 'Nahi mila, loss' })).status).toBe(200);
+    expect(Number((await product(b.id)).stock_qty)).toBe(1);
+    expect((await owner.post(`/api/inventory/discrepancies/${d.id}/resolve`, { action: 'found', note: 'again' })).status).toBe(409);
+  });
+
+  it('staff3 can mark found (stock unchanged) and the Owner is told', async () => {
+    await s1.post('/api/inventory/stock-checks', { lines: [{ product_id: a.id, counted_qty: 9 }] });
+    const d = (await open()).find((x: any) => x.product_id === a.id);
+    const before = (await pool.query(`SELECT count(*)::int AS n FROM notifications WHERE user_id=$1 AND kind='owner_watch'`, [ids.owner])).rows[0].n;
+    expect((await s3.post(`/api/inventory/discrepancies/${d.id}/resolve`, { action: 'found', note: 'Rack B mein pada tha' })).status).toBe(200);
+    expect(Number((await product(a.id)).stock_qty)).toBe(10);
+    const after = (await pool.query(`SELECT count(*)::int AS n FROM notifications WHERE user_id=$1 AND kind='owner_watch'`, [ids.owner])).rows[0].n;
+    expect(after).toBe(before + 1);
   });
 });

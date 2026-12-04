@@ -14,7 +14,7 @@ import { bad, conflict, forbidden, fromPaise, notFound, toPaise } from '../lib/u
  *  - A sale line keeps its own unit_price. Selling cheaper never touches the master
  *    rate or the value of the stock that is left.
  *  - Goods that leave stock stay ON HOLD (packed → shipped → delivered) until the
- *    money is credited to the bank with a UTR. RTO / cancel puts the goods back.
+ *    money is received (online = UTR, cash = no UTR). RTO / cancel puts the goods back.
  */
 export const inventoryRouter = Router();
 
@@ -89,20 +89,21 @@ inventoryRouter.get('/summary', requireAuth(), async (_req, res) => {
             COALESCE(SUM(total) FILTER (WHERE status='packed'),0)::numeric(14,2) AS packed,
             COALESCE(SUM(total) FILTER (WHERE status='shipped'),0)::numeric(14,2) AS shipped,
             COALESCE(SUM(total) FILTER (WHERE status='delivered'),0)::numeric(14,2) AS delivered,
-            count(*) FILTER (WHERE status='delivered' AND delivered_at < now() - make_interval(days => $1))::int AS late_count,
-            COALESCE(SUM(total) FILTER (WHERE status='delivered' AND delivered_at < now() - make_interval(days => $1)),0)::numeric(14,2) AS late_amount,
+            count(*) FILTER (WHERE status='delivered' AND credited_at IS NULL AND delivered_at < now() - make_interval(days => $1))::int AS late_count,
+            COALESCE(SUM(total) FILTER (WHERE status='delivered' AND credited_at IS NULL AND delivered_at < now() - make_interval(days => $1)),0)::numeric(14,2) AS late_amount,
             COALESCE(SUM(total) FILTER (WHERE pay_mode='cod'),0)::numeric(14,2) AS cod
-       FROM sales WHERE sale_on_hold(status)`,
+       FROM sales WHERE sale_held(status, credited_at)`,
     [LATE_PAYMENT_DAYS],
   )).rows[0];
   const month = (await q(
-    `SELECT COALESCE(SUM(credit_amount) FILTER (WHERE status='credited' AND ist_date(credited_at) >= date_trunc('month', ist_today())),0)::numeric(14,2) AS credited,
-            count(*) FILTER (WHERE status='credited' AND ist_date(credited_at) >= date_trunc('month', ist_today()))::int AS credited_count,
+    `SELECT COALESCE(SUM(credit_amount) FILTER (WHERE credited_at IS NOT NULL AND ist_date(credited_at) >= date_trunc('month', ist_today())),0)::numeric(14,2) AS credited,
+            count(*) FILTER (WHERE credited_at IS NOT NULL AND ist_date(credited_at) >= date_trunc('month', ist_today()))::int AS credited_count,
             COALESCE(SUM(list_total - total) FILTER (WHERE status NOT IN ('cancelled','rto') AND ist_date(created_at) >= date_trunc('month', ist_today())),0)::numeric(14,2) AS discount,
-            COALESCE(SUM(total - credit_amount) FILTER (WHERE status='credited' AND credit_amount < total),0)::numeric(14,2) AS short_credit
+            COALESCE(SUM(total - credit_amount) FILTER (WHERE credited_at IS NOT NULL AND credit_amount < total),0)::numeric(14,2) AS short_credit
        FROM sales`,
   )).rows[0];
-  res.json({ stock, hold, month, lateDays: LATE_PAYMENT_DAYS });
+  const watch = await tx((c) => stockWatchSummary(c));
+  res.json({ stock, hold, month, lateDays: LATE_PAYMENT_DAYS, watch: { ...watch, checkDays: STOCK_CHECK_DAYS } });
 });
 
 // ---------------------------------------------------------------- products
@@ -117,7 +118,7 @@ inventoryRouter.get('/products', requireAuth(), async (req, res) => {
     `SELECT p.*, (stock_qty * sale_rate)::numeric(14,2) AS stock_value,
             (min_stock > 0 AND stock_qty <= min_stock) AS is_low,
             COALESCE((SELECT SUM(si.qty) FROM sale_items si JOIN sales s ON s.id=si.sale_id
-                       WHERE si.product_id=p.id AND sale_on_hold(s.status)),0)::numeric(14,3) AS on_hold_qty
+                       WHERE si.product_id=p.id AND sale_held(s.status, s.credited_at)),0)::numeric(14,3) AS on_hold_qty
        FROM products p WHERE ${w.join(' AND ')}
       ORDER BY (min_stock > 0 AND stock_qty <= min_stock) DESC, kind, lower(name) LIMIT 500`,
     p,
@@ -228,7 +229,8 @@ const SALE_SELECT = `SELECT s.*, u.name AS created_by_name, cu.name AS credited_
   (SELECT json_agg(json_build_object('product_id', si.product_id, 'name', p.name, 'sku', p.sku, 'unit', p.unit,
           'qty', si.qty::text, 'unit_price', si.unit_price::text, 'list_price', si.list_price::text, 'line_total', si.line_total::text) ORDER BY si.id)
      FROM sale_items si JOIN products p ON p.id=si.product_id WHERE si.sale_id=s.id) AS items,
-  (s.status='delivered' AND s.delivered_at < now() - make_interval(days => ${LATE_PAYMENT_DAYS})) AS is_late
+  (s.status='delivered' AND s.credited_at IS NULL AND s.delivered_at < now() - make_interval(days => ${LATE_PAYMENT_DAYS})) AS is_late,
+  sale_held(s.status, s.credited_at) AS on_hold
   FROM sales s JOIN users u ON u.id=s.created_by LEFT JOIN users cu ON cu.id=s.credited_by`;
 
 inventoryRouter.get('/sales', requireAuth(), async (req, res) => {
@@ -237,8 +239,9 @@ inventoryRouter.get('/sales', requireAuth(), async (req, res) => {
     .parse(req.query);
   const p: unknown[] = [];
   const w: string[] = [];
-  if (f.status === 'hold') w.push('sale_on_hold(s.status)');
-  else if (f.status === 'late') w.push(`s.status='delivered' AND s.delivered_at < now() - make_interval(days => ${LATE_PAYMENT_DAYS})`);
+  if (f.status === 'hold') w.push('sale_held(s.status, s.credited_at)');
+  else if (f.status === 'credited') w.push('s.credited_at IS NOT NULL');
+  else if (f.status === 'late') w.push(`s.status='delivered' AND s.credited_at IS NULL AND s.delivered_at < now() - make_interval(days => ${LATE_PAYMENT_DAYS})`);
   else if (f.status) { p.push(f.status); w.push(`s.status=$${p.length}`); }
   if (f.q) { p.push(`%${f.q.toLowerCase()}%`); w.push(`(lower(s.party_name) LIKE $${p.length} OR lower(s.sale_no) LIKE $${p.length} OR lower(COALESCE(s.awb,'')) LIKE $${p.length} OR COALESCE(s.party_mobile,'') LIKE $${p.length})`); }
   const r = await q(`${SALE_SELECT} ${w.length ? 'WHERE ' + w.join(' AND ') : ''} ORDER BY s.created_at DESC LIMIT 300`, p);
@@ -307,7 +310,6 @@ const NEXT: Record<string, string[]> = {
   shipped: ['delivered', 'rto'],
   delivered: ['rto'],
   rto: [],
-  credited: [],
   cancelled: [],
 };
 
@@ -319,7 +321,12 @@ inventoryRouter.post('/sales/:id/status', requireAuth(), async (req, res) => {
   const out = await tx(async (c) => {
     const before = (await c.query(`SELECT * FROM sales WHERE id=$1 FOR UPDATE`, [req.params.id])).rows[0];
     if (!before) throw notFound('Order not found');
-    if (!NEXT[before.status].includes(b.status)) throw conflict(`"${before.status}" se "${b.status}" nahi ho sakta`);
+    if (!NEXT[before.status]?.includes(b.status)) throw conflict(`"${before.status}" se "${b.status}" nahi ho sakta`);
+    // Prepaid: money first, goods after. No shipping or delivery until the payment is recorded.
+    if (before.pay_mode === 'prepaid' && !before.credited_at && (b.status === 'shipped' || b.status === 'delivered')) {
+      throw conflict('Prepaid order: pehle payment daaliye (online ho to UTR), phir maal bhejiye');
+    }
+    if (b.status === 'cancelled' && before.credited_at) throw conflict('Is order ka paisa aa chuka hai – cancel nahi ho sakta');
     const col = { shipped: 'shipped_at', delivered: 'delivered_at', rto: 'returned_at', cancelled: 'cancelled_at' }[b.status];
     const after = (await c.query(
       `UPDATE sales SET status=$1, ${col}=now(), courier=COALESCE($2, courier), awb=COALESCE($3, awb),
@@ -337,31 +344,43 @@ inventoryRouter.post('/sales/:id/status', requireAuth(), async (req, res) => {
   res.json({ sale: await one(`${SALE_SELECT} WHERE s.id=$1`, [out.id]) });
 });
 
-/** Paisa bank mein aa gaya – sirf yahi step Hold hatata hai. */
+/**
+ * Payment received – the only step that lifts the hold.
+ * Online money needs a UTR. Cash needs none. COD always arrives online (courier remittance).
+ */
 inventoryRouter.post('/sales/:id/credit', requireAuth(...MANAGERS), async (req, res) => {
   const u = req.user!;
-  const b = z.object({ amount: money, utr: z.string().trim().min(4).max(60), credit_date: dateStr, note: text(300) }).parse(req.body);
+  const b = z
+    .object({ amount: money, method: z.enum(['online', 'cash']).default('online'), utr: text(60), credit_date: dateStr, note: text(300) })
+    .parse(req.body);
   if (toPaise(b.amount) <= 0) throw bad('Amount must be more than zero');
+  if (b.method === 'online' && (!b.utr || b.utr.length < 4)) throw bad('Online payment ka UTR / transaction no. zaroori hai');
+  const utr = b.method === 'online' ? b.utr! : null;
   const out = await tx(async (c) => {
     const before = (await c.query(`SELECT * FROM sales WHERE id=$1 FOR UPDATE`, [req.params.id])).rows[0];
     if (!before) throw notFound('Order not found');
-    if (!['packed', 'shipped', 'delivered'].includes(before.status)) throw conflict(`Order "${before.status}" hai – credit nahi ho sakta`);
-    if (before.pay_mode === 'cod' && before.status !== 'delivered') throw conflict('COD ka paisa delivery ke baad hi aata hai – pehle Delivered mark kariye');
-    const dup = (await c.query(`SELECT sale_no FROM sales WHERE lower(credit_utr)=lower($1)`, [b.utr])).rows[0];
-    if (dup) throw conflict(`Ye UTR pehle hi ${dup.sale_no} mein laga hai`);
+    if (before.credited_at) throw conflict('Is order ka paisa pehle hi daala ja chuka hai');
+    if (!['packed', 'shipped', 'delivered'].includes(before.status)) throw conflict(`Order "${before.status}" hai – payment nahi daal sakte`);
+    if (before.pay_mode === 'cod') {
+      if (before.status !== 'delivered') throw conflict('COD ka paisa delivery ke baad hi aata hai – pehle Delivered mark kariye');
+      if (b.method !== 'online') throw conflict('COD ka paisa courier se online aata hai – UTR daaliye');
+    }
+    if (utr) {
+      const dup = (await c.query(`SELECT sale_no FROM sales WHERE lower(credit_utr)=lower($1)`, [utr])).rows[0];
+      if (dup) throw conflict(`Ye UTR pehle hi ${dup.sale_no} mein laga hai`);
+    }
     const after = (await c.query(
-      `UPDATE sales SET status='credited', credited_at=now(), credit_amount=$1, credit_utr=$2, credit_date=$3, credited_by=$4,
-              delivered_at=COALESCE(delivered_at, now()),
-              note=CASE WHEN $5::text IS NULL THEN note ELSE concat_ws(E'\\n', note, $5::text) END, updated_at=now()
-        WHERE id=$6 RETURNING *`,
-      [b.amount, b.utr, b.credit_date, u.id, b.note, before.id],
+      `UPDATE sales SET credited_at=now(), credit_amount=$1, credit_method=$2, credit_utr=$3, credit_date=$4, credited_by=$5,
+              note=CASE WHEN $6::text IS NULL THEN note ELSE concat_ws(E'\\n', note, $6::text) END, updated_at=now()
+        WHERE id=$7 RETURNING *`,
+      [b.amount, b.method, utr, b.credit_date, u.id, b.note, before.id],
     )).rows[0];
     const short = toPaise(before.total) - toPaise(b.amount);
     if (short > 0) {
       await notify(c, await stockAlertTargets(c), {
         kind: 'short_credit',
         title: `Kam paisa aaya: ${before.sale_no} ${before.party_name}`,
-        body: `Bill ₹${before.total}, credit ₹${b.amount} – ₹${fromPaise(short)} kam (UTR ${b.utr})`,
+        body: `Bill ₹${before.total}, aaya ₹${b.amount} – ₹${fromPaise(short)} kam (${utr ? `UTR ${utr}` : 'cash'})`,
         priority: 'high',
         link: '/inventory?tab=orders',
       });
@@ -372,11 +391,142 @@ inventoryRouter.post('/sales/:id/credit', requireAuth(...MANAGERS), async (req, 
   res.json({ sale: await one(`${SALE_SELECT} WHERE s.id=$1`, [out.id]) });
 });
 
+// ---------------------------------------------------------------- weekly stock count
+/** A physical count is due if none was submitted in this many days. */
+export const STOCK_CHECK_DAYS = 7;
+
+/** Blind count sheet: item names only, never the app's quantity. */
+inventoryRouter.get('/stock-checks/sheet', requireAuth(), async (_req, res) => {
+  const r = await q(`SELECT id, sku, name, unit, kind, vehicle_model, location FROM products WHERE active ORDER BY location NULLS LAST, kind, lower(name)`);
+  res.json({ products: r.rows });
+});
+
+inventoryRouter.get('/stock-checks', requireAuth(), async (_req, res) => {
+  const r = await q(`SELECT sc.*, u.name AS counted_by_name,
+       (SELECT count(*)::int FROM stock_discrepancies d WHERE d.check_id=sc.id AND d.status='open') AS open_count
+     FROM stock_checks sc JOIN users u ON u.id=sc.counted_by ORDER BY sc.created_at DESC LIMIT 30`);
+  res.json({ checks: r.rows, dueDays: STOCK_CHECK_DAYS });
+});
+
+/**
+ * Submit a count. Compared against app stock minus differences already open, so the same
+ * missing piece is not reported twice. Items counted back to the app's number close their
+ * open differences automatically.
+ */
+inventoryRouter.post('/stock-checks', requireAuth(), async (req, res) => {
+  const u = req.user!;
+  const b = z
+    .object({
+      note: text(300),
+      lines: z.array(z.object({
+        product_id: z.string().uuid(),
+        counted_qty: z.union([z.string(), z.number()]).transform((v) => String(v).trim()).refine((x) => /^\d+(\.\d{1,3})?$/.test(x), 'Ginti 0 ya usse zyada honi chahiye'),
+      })).min(1).max(1000),
+    })
+    .parse(req.body);
+  const ids = b.lines.map((l) => l.product_id);
+  if (new Set(ids).size !== ids.length) throw bad('Ek item do baar gina gaya hai');
+  const result = await tx(async (c) => {
+    const sc = (await c.query(`INSERT INTO stock_checks(counted_by, note, items) VALUES ($1,$2,$3) RETURNING *`, [u.id, b.note, b.lines.length])).rows[0];
+    const found: any[] = [];
+    const newDiffs: any[] = [];
+    for (const l of [...b.lines].sort((a, z2) => a.product_id.localeCompare(z2.product_id))) {
+      const p = (await c.query(`SELECT * FROM products WHERE id=$1 AND active FOR UPDATE`, [l.product_id])).rows[0];
+      if (!p) throw notFound('Item not found');
+      const known = (await c.query(`SELECT COALESCE(SUM(diff),0) AS d FROM stock_discrepancies WHERE product_id=$1 AND status='open'`, [p.id])).rows[0].d;
+      const calc = (await c.query(
+        `SELECT ($1::numeric - $2::numeric) AS raw, ($1::numeric - ($2::numeric + $3::numeric)) AS fresh`,
+        [l.counted_qty, p.stock_qty, known],
+      )).rows[0];
+      await c.query(`INSERT INTO stock_check_lines(check_id, product_id, system_qty, counted_qty, diff) VALUES ($1,$2,$3,$4,$5)`, [sc.id, p.id, p.stock_qty, l.counted_qty, calc.raw]);
+      if (Number(calc.raw) === 0 && Number(known) !== 0) {
+        await c.query(
+          `UPDATE stock_discrepancies SET status='found', resolved_by=$1, resolved_at=now(), resolution=$2 WHERE product_id=$3 AND status='open'`,
+          [u.id, `${sc.check_no} ginti mein poora mila`, p.id],
+        );
+        found.push(p.name);
+      } else if (Number(calc.fresh) !== 0) {
+        await c.query(`INSERT INTO stock_discrepancies(check_id, product_id, diff, rate) VALUES ($1,$2,$3,$4)`, [sc.id, p.id, calc.fresh, p.sale_rate]);
+        newDiffs.push({ name: p.name, unit: p.unit, diff: Number(calc.fresh), value: Math.abs(Number(calc.fresh)) * Number(p.sale_rate) });
+      }
+    }
+    const short = newDiffs.filter((d) => d.diff < 0);
+    const shortValue = short.reduce((a, d) => a + d.value, 0);
+    await c.query(`UPDATE stock_checks SET short_value=$1 WHERE id=$2`, [shortValue.toFixed(2), sc.id]);
+    const targets = (await c.query(`SELECT id FROM users WHERE active AND role IN ('owner','stock','staff3')`)).rows.map((r) => r.id);
+    if (newDiffs.length) {
+      await notify(c, targets, {
+        kind: 'stock_missing',
+        title: short.length ? `⚠️ Stock ginti ${sc.check_no}: ${short.length} item missing (₹${shortValue.toLocaleString('en-IN')})` : `Stock ginti ${sc.check_no}: ${newDiffs.length} item mein fark`,
+        body: `${u.name} · ` + newDiffs.map((d) => `${d.name} ${d.diff > 0 ? '+' : ''}${d.diff} ${d.unit}`).join(', '),
+        priority: 'high',
+        link: '/inventory?tab=check',
+      });
+    } else {
+      await notify(c, targets.filter((t) => t !== u.id), {
+        kind: 'stock_check_ok',
+        title: `Stock ginti ${sc.check_no}: sab sahi ✅`,
+        body: `${u.name} · ${b.lines.length} item gine${found.length ? ` · mil gaya: ${found.join(', ')}` : ''}`,
+        link: '/inventory?tab=check',
+      });
+    }
+    await audit(c, { actor: u.id, action: 'stockcheck.submit', entity: 'stock_check', id: sc.id, after: { items: b.lines.length, differences: newDiffs, found }, ip: req.ip });
+    return { check: { ...sc, short_value: shortValue.toFixed(2) }, differences: newDiffs, found };
+  });
+  res.status(201).json(result);
+});
+
+inventoryRouter.get('/discrepancies', requireAuth(), async (req, res) => {
+  const f = z.object({ status: z.enum(['open', 'found', 'written_off', 'all']).default('open') }).parse(req.query);
+  const r = await q(
+    `SELECT d.*, p.name, p.sku, p.unit, p.stock_qty, sc.check_no, cu.name AS counted_by_name, ru.name AS resolved_by_name,
+            abs(d.diff * d.rate)::numeric(14,2) AS value,
+            (ist_today() - ist_date(d.created_at))::int AS age_days
+       FROM stock_discrepancies d JOIN products p ON p.id=d.product_id JOIN stock_checks sc ON sc.id=d.check_id
+       JOIN users cu ON cu.id=sc.counted_by LEFT JOIN users ru ON ru.id=d.resolved_by
+      ${f.status === 'all' ? '' : 'WHERE d.status=$1'} ORDER BY d.created_at DESC LIMIT 300`,
+    f.status === 'all' ? [] : [f.status],
+  );
+  res.json({ discrepancies: r.rows });
+});
+
+/** found = maal mil gaya / ginti galat thi (stock unchanged). write_off = Owner accepts the loss (or extra) and stock is corrected. */
+inventoryRouter.post('/discrepancies/:id/resolve', requireAuth(...MANAGERS), async (req, res) => {
+  const u = req.user!;
+  const b = z.object({ action: z.enum(['found', 'write_off']), note: z.string().trim().min(3).max(300) }).parse(req.body);
+  if (b.action === 'write_off' && u.role !== 'owner') throw forbidden('Write off sirf Owner kar sakta hai');
+  const out = await tx(async (c) => {
+    const d = (await c.query(`SELECT d.*, p.name FROM stock_discrepancies d JOIN products p ON p.id=d.product_id WHERE d.id=$1 FOR UPDATE OF d`, [req.params.id])).rows[0];
+    if (!d) throw notFound();
+    if (d.status !== 'open') throw conflict('Ye pehle hi band ho chuka hai');
+    if (b.action === 'write_off') await moveStock(c, u, d.product_id, String(d.diff), 'adjust', { note: `Stock ginti fark write off: ${b.note}` });
+    const after = (await c.query(
+      `UPDATE stock_discrepancies SET status=$1, resolved_by=$2, resolved_at=now(), resolution=$3 WHERE id=$4 RETURNING *`,
+      [b.action === 'found' ? 'found' : 'written_off', u.id, b.note, d.id],
+    )).rows[0];
+    await audit(c, { actor: u.id, action: `missing.${b.action}`, entity: 'missing', id: String(d.id), before: d, after, reason: b.note, ip: req.ip });
+    return after;
+  });
+  res.json({ discrepancy: out });
+});
+
+/** Used by the morning reminder job. */
+export async function stockWatchSummary(c: pg.PoolClient) {
+  return (await c.query(
+    `SELECT (SELECT count(*)::int FROM stock_discrepancies WHERE status='open' AND diff < 0) AS missing_n,
+            (SELECT COALESCE(SUM(abs(diff*rate)),0)::numeric(14,2) FROM stock_discrepancies WHERE status='open' AND diff < 0) AS missing_amt,
+            (SELECT max(created_at) FROM stock_checks) AS last_check,
+            (SELECT count(*)::int FROM products WHERE active) AS products,
+            COALESCE((SELECT max(created_at) FROM stock_checks) < now() - make_interval(days => $1), true) AS check_due`,
+    [STOCK_CHECK_DAYS],
+  )).rows[0] as { missing_n: number; missing_amt: string; last_check: string | null; products: number; check_due: boolean };
+}
+
 /** Used by the morning reminder job. */
 export async function latePaymentSummary(c: pg.PoolClient) {
   return (await c.query(
     `SELECT count(*)::int AS n, COALESCE(SUM(total),0)::numeric(14,2) AS amt FROM sales
-      WHERE status='delivered' AND delivered_at < now() - make_interval(days => $1)`,
+      WHERE status='delivered' AND credited_at IS NULL AND delivered_at < now() - make_interval(days => $1)`,
     [LATE_PAYMENT_DAYS],
   )).rows[0] as { n: number; amt: string };
 }

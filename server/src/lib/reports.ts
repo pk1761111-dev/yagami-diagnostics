@@ -1,4 +1,4 @@
-import { LATE_PAYMENT_DAYS, latePaymentSummary } from '../routes/inventory.js';
+import { LATE_PAYMENT_DAYS, STOCK_CHECK_DAYS, latePaymentSummary, stockWatchSummary } from '../routes/inventory.js';
 import cron from 'node-cron';
 import { config } from '../config.js';
 import { pool, one, tx } from './db.js';
@@ -88,6 +88,15 @@ export async function sendDailyReminders(date = istToday()) {
           sent++;
         }
         if (u.role === 'staff3' || u.role === 'owner' || u.role === 'stock') {
+          const sw = await stockWatchSummary(c);
+          if (sw.missing_n > 0) {
+            await notify(c, [u.id], { kind: 'stock_missing', title: `⚠️ Missing maal: ${sw.missing_n} item (₹${sw.missing_amt})`, body: 'Jab tak "Mil gaya" ya Owner "Write off" na kare, ye alert roz aayega.', priority: 'high', link: '/inventory?tab=check' });
+            sent++;
+          }
+          if (sw.products > 0 && sw.check_due) {
+            await notify(c, [u.id], { kind: 'stock_check_due', title: 'Weekly stock ginti baaki hai', body: sw.last_check ? `Pichhli ginti ${STOCK_CHECK_DAYS}+ din pehle hui thi.` : 'Abhi tak ek bhi ginti nahi hui.', priority: u.role === 'owner' ? 'high' : 'normal', link: '/inventory?tab=check' });
+            sent++;
+          }
           const late = await latePaymentSummary(c);
           if (late.n > 0) {
             await notify(c, [u.id], { kind: 'late_payment', title: `Payment nahi aaya: ${late.n} order (₹${late.amt})`, body: `Delivered hue ${LATE_PAYMENT_DAYS}+ din ho gaye, bank mein credit nahi hua.`, priority: 'high', link: '/inventory?tab=orders&status=late' });
