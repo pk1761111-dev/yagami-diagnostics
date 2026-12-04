@@ -1,0 +1,516 @@
+import { useEffect, useMemo, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
+import { api, dateOnly, dateTime, money, todayIST } from '../api';
+import { useSession } from '../session';
+import { Empty, ErrorBox, Field, Icon, Loading, Modal, Stat, useLoad, useToast } from '../ui';
+
+// ---------------------------------------------------------------- labels
+export const SALE_STATUS: Record<string, string> = {
+  packed: 'Packed', shipped: 'Shipped', delivered: 'Delivered · paisa baaki', rto: 'RTO wapas', credited: 'Paisa aa gaya', cancelled: 'Cancelled',
+};
+const STATUS_TONE: Record<string, string> = { packed: 'blue', shipped: 'orange', delivered: 'red', rto: '', credited: 'green', cancelled: '' };
+const PAY_MODE: Record<string, string> = { cod: 'COD', prepaid: 'Prepaid', credit: 'Udhaar / Dealer' };
+const CHANNEL: Record<string, string> = { shiprocket: 'Shiprocket', dealer: 'Dealer', counter: 'Counter', other: 'Other' };
+const MOVE: Record<string, string> = { stock_in: 'Stock In', sale: 'Sale', return: 'Wapas', adjust: 'Correction' };
+const num = (v: any) => Number(v ?? 0);
+const qtyFmt = (v: any) => String(Number(v ?? 0));
+
+export function Inventory() {
+  const [params, setParams] = useSearchParams();
+  const tab = params.get('tab') === 'orders' ? 'orders' : 'stock';
+  const { data: sum, reload: reloadSum } = useLoad(() => api.get('/inventory/summary'), []);
+  const [tick, setTick] = useState(0);
+  const refresh = () => { reloadSum(); setTick((t) => t + 1); };
+  const [newSale, setNewSale] = useState(false);
+  useEffect(() => {
+    const h = () => refresh();
+    window.addEventListener('yg:notification', h);
+    return () => window.removeEventListener('yg:notification', h);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  const setTab = (t: string, extra: Record<string, string> = {}) => setParams({ tab: t, ...extra });
+
+  return (
+    <div className="page">
+      <div className="page-head">
+        <h1>Inventory</h1>
+        <button className="btn primary" onClick={() => setNewSale(true)}><Icon name="box" size={20} /> Maal bhejo</button>
+      </div>
+      {sum && (
+        <div className="grid stats mb">
+          <Stat label="Stock ki value" value={money(sum.stock.stock_value)} sub={`${sum.stock.items} items${num(sum.stock.cost_value) ? ` · kharid ${money(sum.stock.cost_value)}` : ''}`} tone="yellow" />
+          <Stat label="Hold mein (paisa nahi aaya)" value={money(sum.hold.amount)} sub={`${sum.hold.count} orders · COD ${money(sum.hold.cod)}`} tone="orange" to="/inventory?tab=orders&status=hold" />
+          <Stat label={`Late payment (${sum.lateDays}+ din)`} value={money(sum.hold.late_amount)} sub={`${sum.hold.late_count} delivered, credit nahi`} tone={sum.hold.late_count ? 'red' : ''} to="/inventory?tab=orders&status=late" />
+          <Stat label="Low stock" value={sum.stock.low_items} sub={`${sum.stock.out_of_stock} khatam`} tone={sum.stock.low_items ? 'red' : 'green'} to="/inventory?tab=stock&low=1" />
+          <Stat label="Is mahine paisa aaya" value={money(sum.month.credited)} sub={`${sum.month.credited_count} orders`} tone="green" />
+          <Stat label="Is mahine kam rate par becha" value={money(sum.month.discount)} sub={num(sum.month.short_credit) ? `${money(sum.month.short_credit)} kam credit hua` : 'rate se fark'} tone="blue" />
+        </div>
+      )}
+      <div className="tabs">
+        <button className={tab === 'stock' ? 'on' : ''} onClick={() => setTab('stock')}>Stock</button>
+        <button className={tab === 'orders' ? 'on' : ''} onClick={() => setTab('orders', { status: 'hold' })}>Orders · Hold</button>
+      </div>
+      {tab === 'stock' ? <StockTab tick={tick} onChange={refresh} /> : <OrdersTab tick={tick} onChange={refresh} />}
+      {newSale && <SaleNew onClose={() => setNewSale(false)} onDone={() => { setNewSale(false); setTab('orders', { status: 'hold' }); refresh(); }} />}
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------- stock tab
+function StockTab({ tick, onChange }: { tick: number; onChange: () => void }) {
+  const { user } = useSession();
+  const manager = user!.role === 'owner' || user!.role === 'staff3';
+  const [params, setParams] = useSearchParams();
+  const low = params.get('low') === '1';
+  const [kind, setKind] = useState('');
+  const [search, setSearch] = useState('');
+  const qs = new URLSearchParams({ ...(kind && { kind }), ...(low && { low: '1' }), ...(search.trim() && { q: search.trim() }) });
+  const { data, error, loading, reload } = useLoad(() => api.get(`/inventory/products?${qs}`), [qs.toString(), tick]);
+  const [add, setAdd] = useState(false);
+  const [open, setOpen] = useState<string | null>(null);
+  const [stockIn, setStockIn] = useState<any>(null);
+  const done = () => { reload(); onChange(); };
+  const setLow = (v: boolean) => setParams(v ? { tab: 'stock', low: '1' } : { tab: 'stock' });
+
+  return (
+    <>
+      <div className="searchbar">
+        <span className="ic"><Icon name="search" size={18} /></span>
+        <input className="input" placeholder="Item, SKU ya bike model khojein" value={search} onChange={(e) => setSearch(e.target.value)} />
+      </div>
+      <div className="filters">
+        <button className={`chip ${!kind && !low ? 'on' : ''}`} onClick={() => { setKind(''); setLow(false); }}>Sab</button>
+        <button className={`chip ${kind === 'finished' ? 'on' : ''}`} onClick={() => setKind(kind === 'finished' ? '' : 'finished')}>Harness / Product</button>
+        <button className={`chip ${kind === 'raw' ? 'on' : ''}`} onClick={() => setKind(kind === 'raw' ? '' : 'raw')}>Raw material</button>
+        <button className={`chip ${low ? 'on' : ''}`} onClick={() => setLow(!low)}>🔴 Low stock</button>
+        {manager && <button className="chip" onClick={() => setAdd(true)}><Icon name="plus" size={16} /> Naya item</button>}
+      </div>
+      {error && <ErrorBox msg={error} />}
+      <div className="card" style={{ padding: '4px 14px' }}>
+        {loading && !data ? <Loading /> : data.products.length === 0 ? (
+          <Empty>{manager ? 'Koi item nahi. "Naya item" dabakar pehla item jodiye.' : 'Koi item nahi.'}</Empty>
+        ) : (
+          <div className="list">
+            {data.products.map((p: any) => (
+              <div key={p.id} className="row" style={{ cursor: 'pointer' }} onClick={() => setOpen(p.id)}>
+                <div className={`urgency ${p.is_low ? 'u4' : num(p.stock_qty) === 0 ? 'u3' : 'u1'}`} />
+                <div className="grow">
+                  <div className="title">{p.name}</div>
+                  <div className="meta">{p.sku}{p.vehicle_model ? ` · ${p.vehicle_model}` : ''}{p.location ? ` · ${p.location}` : ''}</div>
+                  <div className="badges">
+                    <span className={`badge ${p.is_low ? 'red' : 'green'}`}>{qtyFmt(p.stock_qty)} {p.unit}</span>
+                    <span className="badge">@ {money(p.sale_rate)}</span>
+                    {num(p.on_hold_qty) > 0 && <span className="badge orange">{qtyFmt(p.on_hold_qty)} hold</span>}
+                    {p.is_low && <span className="badge red">Low · min {qtyFmt(p.min_stock)}</span>}
+                  </div>
+                </div>
+                <div className="right">
+                  <div className="money">{money(p.stock_value)}</div>
+                  <button className="btn sm mt" style={{ marginTop: 6 }} onClick={(e) => { e.stopPropagation(); setStockIn(p); }}><Icon name="plus" size={16} /> Stock In</button>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+      {add && <ProductForm onClose={() => setAdd(false)} onDone={() => { setAdd(false); done(); }} />}
+      {stockIn && <StockIn p={stockIn} onClose={() => setStockIn(null)} onDone={() => { setStockIn(null); done(); }} />}
+      {open && <ProductDetail id={open} onClose={() => setOpen(null)} onChange={done} />}
+    </>
+  );
+}
+
+function ProductForm({ p, onClose, onDone }: { p?: any; onClose: () => void; onDone: () => void }) {
+  const { user } = useSession();
+  const toast = useToast();
+  const owner = user!.role === 'owner';
+  const [f, setF] = useState({
+    name: p?.name ?? '', kind: p?.kind ?? 'finished', unit: p?.unit ?? 'pc', vehicle_model: p?.vehicle_model ?? '', location: p?.location ?? '',
+    sale_rate: p ? String(num(p.sale_rate)) : '', cost_rate: p?.cost_rate ? String(num(p.cost_rate)) : '', mrp: p?.mrp ? String(num(p.mrp)) : '',
+    min_stock: p ? qtyFmt(p.min_stock) : '', opening_qty: '', notes: p?.notes ?? '', reason: '',
+  });
+  const [busy, setBusy] = useState(false);
+  const set = (k: string) => (e: any) => setF({ ...f, [k]: e.target.value });
+  const rateLocked = !!p && !owner;
+  const rateChanged = !!p && (String(num(p.sale_rate)) !== f.sale_rate || String(p.cost_rate ? num(p.cost_rate) : '') !== f.cost_rate);
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setBusy(true);
+    try {
+      const body: any = { name: f.name, kind: f.kind, unit: f.unit, vehicle_model: f.vehicle_model, location: f.location, min_stock: f.min_stock || '0', notes: f.notes, mrp: f.mrp || null };
+      if (!rateLocked) { body.sale_rate = f.sale_rate; body.cost_rate = f.cost_rate || null; }
+      if (p) { if (f.reason) body.reason = f.reason; await api.patch(`/inventory/products/${p.id}`, body); }
+      else await api.post('/inventory/products', { ...body, ...(f.opening_qty && { opening_qty: f.opening_qty }) });
+      toast(p ? 'Item update ho gaya' : 'Item jud gaya');
+      onDone();
+    } catch (err: any) { toast(err.message, 'err'); } finally { setBusy(false); }
+  };
+  return (
+    <Modal title={p ? 'Item badlein' : 'Naya item'} onClose={onClose}>
+      <form onSubmit={submit}>
+        <Field label="Item ka naam" required><input className="input" value={f.name} onChange={set('name')} required minLength={2} placeholder="Splendor Plus Full Harness" /></Field>
+        <div className="chips mb">
+          <button type="button" className={`chip ${f.kind === 'finished' ? 'on' : ''}`} onClick={() => setF({ ...f, kind: 'finished', unit: f.unit === 'meter' ? 'pc' : f.unit })}>Harness / Product</button>
+          <button type="button" className={`chip ${f.kind === 'raw' ? 'on' : ''}`} onClick={() => setF({ ...f, kind: 'raw' })}>Raw material</button>
+        </div>
+        <div className="form-grid">
+          <Field label="Unit"><select className="input" value={f.unit} onChange={set('unit')}>{['pc', 'meter', 'kg', 'set', 'box', 'roll'].map((u) => <option key={u}>{u}</option>)}</select></Field>
+          <Field label="Bike / vehicle model"><input className="input" value={f.vehicle_model} onChange={set('vehicle_model')} placeholder="Hero Splendor+" /></Field>
+          <Field label={`Rate (₹ per ${f.unit})`} required hint={rateLocked ? <span className="hint">Rate sirf Owner badal sakta hai</span> : <span className="hint">Isi rate se stock ki value banegi</span>}>
+            <input className="input" inputMode="decimal" value={f.sale_rate} onChange={set('sale_rate')} required disabled={rateLocked} />
+          </Field>
+          <Field label="Kharid / banane ki laagat (₹)"><input className="input" inputMode="decimal" value={f.cost_rate} onChange={set('cost_rate')} disabled={rateLocked} /></Field>
+          <Field label="MRP (₹)"><input className="input" inputMode="decimal" value={f.mrp} onChange={set('mrp')} /></Field>
+          <Field label="Minimum stock (alert)" hint={<span className="hint">Isse kam hote hi phone par alert</span>}><input className="input" inputMode="decimal" value={f.min_stock} onChange={set('min_stock')} placeholder="20" /></Field>
+          <Field label="Rack / jagah"><input className="input" value={f.location} onChange={set('location')} placeholder="Rack A2" /></Field>
+          {!p && <Field label={`Abhi kitna stock hai (${f.unit})`}><input className="input" inputMode="decimal" value={f.opening_qty} onChange={set('opening_qty')} placeholder="10" /></Field>}
+        </div>
+        {!p && f.sale_rate && f.opening_qty && <div className="alert info small">Stock value: {f.opening_qty} × {money(f.sale_rate)} = <b>{money(num(f.opening_qty) * num(f.sale_rate))}</b></div>}
+        {rateChanged && owner && <Field label="Rate badalne ka kaaran"><input className="input" value={f.reason} onChange={set('reason')} placeholder="Naya rate list" /></Field>}
+        <Field label="Note"><textarea className="input" rows={2} value={f.notes} onChange={set('notes')} /></Field>
+        <button className="btn primary block" disabled={busy}>{busy ? 'Saving…' : 'Save'}</button>
+      </form>
+    </Modal>
+  );
+}
+
+function StockIn({ p, onClose, onDone }: { p: any; onClose: () => void; onDone: () => void }) {
+  const toast = useToast();
+  const [f, setF] = useState({ qty: '', rate: p.cost_rate ? String(num(p.cost_rate)) : '', supplier: '', bill_no: '', note: '' });
+  const [busy, setBusy] = useState(false);
+  const set = (k: string) => (e: any) => setF({ ...f, [k]: e.target.value });
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setBusy(true);
+    try {
+      await api.post(`/inventory/products/${p.id}/stock-in`, { ...f, rate: f.rate || null });
+      toast(`${f.qty} ${p.unit} stock mein jud gaya`);
+      onDone();
+    } catch (err: any) { toast(err.message, 'err'); } finally { setBusy(false); }
+  };
+  return (
+    <Modal title={`Stock In · ${p.name}`} onClose={onClose}>
+      <p className="muted small" style={{ marginTop: -8 }}>Abhi stock: <b>{qtyFmt(p.stock_qty)} {p.unit}</b></p>
+      <form onSubmit={submit}>
+        <Field label={`Kitna maal aaya (${p.unit})`} required><input className="input" inputMode="decimal" value={f.qty} onChange={set('qty')} required autoFocus /></Field>
+        {f.qty && <div className="alert info small">Naya stock: {qtyFmt(p.stock_qty)} + {f.qty} = <b>{num(p.stock_qty) + num(f.qty)} {p.unit}</b> · value {money((num(p.stock_qty) + num(f.qty)) * num(p.sale_rate))}</div>}
+        <div className="form-grid">
+          <Field label="Kharid rate (₹)"><input className="input" inputMode="decimal" value={f.rate} onChange={set('rate')} /></Field>
+          <Field label="Supplier"><input className="input" value={f.supplier} onChange={set('supplier')} /></Field>
+          <Field label="Bill no."><input className="input" value={f.bill_no} onChange={set('bill_no')} /></Field>
+        </div>
+        <Field label="Note"><input className="input" value={f.note} onChange={set('note')} /></Field>
+        <button className="btn primary block" disabled={busy}>{busy ? 'Saving…' : 'Stock badhao'}</button>
+      </form>
+    </Modal>
+  );
+}
+
+function ProductDetail({ id, onClose, onChange }: { id: string; onClose: () => void; onChange: () => void }) {
+  const { user } = useSession();
+  const toast = useToast();
+  const manager = user!.role === 'owner' || user!.role === 'staff3';
+  const { data, error, loading, reload } = useLoad(() => api.get(`/inventory/products/${id}`), [id]);
+  const [edit, setEdit] = useState(false);
+  const [stockIn, setStockIn] = useState(false);
+  const done = () => { setEdit(false); setStockIn(false); reload(); onChange(); };
+  const p = data?.product;
+  const doAdjust = async () => {
+    const qty = prompt('Kitna + ya − karna hai? (jaise -2 ya 5)');
+    if (!qty) return;
+    const reason = prompt('Kaaran (damage, ginti ki galti…)');
+    if (!reason) return;
+    try { await api.post(`/inventory/products/${id}/adjust`, { qty, reason }); toast('Stock sahi kar diya'); done(); } catch (e: any) { toast(e.message, 'err'); }
+  };
+  return (
+    <Modal title={p?.name ?? 'Item'} onClose={onClose}>
+      {loading && !data ? <Loading /> : error ? <ErrorBox msg={error} /> : (
+        <>
+          <dl className="kv">
+            <dt>SKU</dt><dd>{p.sku}</dd>
+            <dt>Stock</dt><dd><b>{qtyFmt(p.stock_qty)} {p.unit}</b>{num(p.min_stock) > 0 && <span className="muted"> · min {qtyFmt(p.min_stock)}</span>}</dd>
+            <dt>Rate</dt><dd>{money(p.sale_rate)}{p.cost_rate && <span className="muted"> · laagat {money(p.cost_rate)}</span>}{p.mrp && <span className="muted"> · MRP {money(p.mrp)}</span>}</dd>
+            <dt>Stock value</dt><dd className="money yellow">{money(p.stock_value)}</dd>
+            {p.vehicle_model && <><dt>Model</dt><dd>{p.vehicle_model}</dd></>}
+            {p.location && <><dt>Jagah</dt><dd>{p.location}</dd></>}
+          </dl>
+          <div className="btn-row mt">
+            <button className="btn sm primary" onClick={() => setStockIn(true)}><Icon name="plus" size={16} /> Stock In</button>
+            {manager && <button className="btn sm" onClick={() => setEdit(true)}>Badlein</button>}
+            {user!.role === 'owner' && <button className="btn sm ghost" onClick={doAdjust}>Stock correction</button>}
+          </div>
+          <h3 className="mt mb">History</h3>
+          {data.movements.length === 0 ? <Empty>Abhi koi entry nahi</Empty> : (
+            <div className="scroll-x">
+              <table className="tbl">
+                <thead><tr><th>Kab</th><th>Kya</th><th className="num">Qty</th><th className="num">Rate</th><th className="num">Bacha</th></tr></thead>
+                <tbody>
+                  {data.movements.map((m: any) => (
+                    <tr key={m.id}>
+                      <td className="small">{dateTime(m.created_at)}<div className="muted">{m.by_name}</div></td>
+                      <td className="small">{MOVE[m.kind]}{m.sale_no && <div className="muted">{m.sale_no} · {m.party_name}</div>}{m.supplier && <div className="muted">{m.supplier}{m.bill_no ? ` · ${m.bill_no}` : ''}</div>}{m.kind === 'adjust' && m.note && <div className="muted">{m.note}</div>}</td>
+                      <td className="num" style={{ color: num(m.qty) > 0 ? 'var(--green)' : 'var(--red)' }}>{num(m.qty) > 0 ? '+' : ''}{qtyFmt(m.qty)}</td>
+                      <td className="num">{m.rate ? money(m.rate) : '—'}</td>
+                      <td className="num">{qtyFmt(m.balance)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+          {edit && <ProductForm p={p} onClose={() => setEdit(false)} onDone={done} />}
+          {stockIn && <StockIn p={p} onClose={() => setStockIn(false)} onDone={done} />}
+        </>
+      )}
+    </Modal>
+  );
+}
+
+// ---------------------------------------------------------------- orders tab
+const ORDER_FILTERS: [string, string][] = [
+  ['hold', '⏳ Hold (paisa baaki)'], ['late', '🔴 Late payment'], ['packed', 'Packed'], ['shipped', 'Shipped'], ['delivered', 'Delivered'],
+  ['credited', '✅ Paisa aaya'], ['rto', 'RTO'], ['cancelled', 'Cancelled'], ['', 'Sab'],
+];
+
+function OrdersTab({ tick, onChange }: { tick: number; onChange: () => void }) {
+  const [params, setParams] = useSearchParams();
+  const status = params.get('status') ?? 'hold';
+  const [search, setSearch] = useState('');
+  const qs = new URLSearchParams({ ...(status && { status }), ...(search.trim() && { q: search.trim() }) });
+  const { data, error, loading, reload } = useLoad(() => api.get(`/inventory/sales?${qs}`), [qs.toString(), tick]);
+  const [open, setOpen] = useState<string | null>(null);
+  const total = useMemo(() => (data?.sales ?? []).reduce((a: number, s: any) => a + num(s.total), 0), [data]);
+  return (
+    <>
+      <div className="searchbar">
+        <span className="ic"><Icon name="search" size={18} /></span>
+        <input className="input" placeholder="Naam, mobile, order no. ya AWB" value={search} onChange={(e) => setSearch(e.target.value)} />
+      </div>
+      <div className="filters">
+        {ORDER_FILTERS.map(([k, l]) => <button key={k} className={`chip ${status === k ? 'on' : ''}`} onClick={() => setParams({ tab: 'orders', status: k })}>{l}</button>)}
+      </div>
+      {error && <ErrorBox msg={error} />}
+      {data && data.sales.length > 0 && <div className="muted small mb">{data.sales.length} orders · kul {money(total)}</div>}
+      <div className="card" style={{ padding: '4px 14px' }}>
+        {loading && !data ? <Loading /> : data.sales.length === 0 ? <Empty>Is list mein koi order nahi.</Empty> : (
+          <div className="list">
+            {data.sales.map((s: any) => (
+              <div key={s.id} className="row" style={{ cursor: 'pointer' }} onClick={() => setOpen(s.id)}>
+                <div className={`urgency ${s.is_late ? 'u4' : s.status === 'delivered' ? 'u3' : s.status === 'credited' ? 'u1' : 'u2'}`} />
+                <div className="grow">
+                  <div className="title">{s.party_name}</div>
+                  <div className="meta">{s.sale_no} · {(s.items ?? []).map((i: any) => `${i.name} ×${qtyFmt(i.qty)}`).join(', ')}</div>
+                  <div className="badges">
+                    <span className={`badge ${s.is_late ? 'red' : STATUS_TONE[s.status]}`}>{s.is_late ? 'Late · paisa nahi aaya' : SALE_STATUS[s.status]}</span>
+                    <span className="badge">{PAY_MODE[s.pay_mode]}</span>
+                    {s.city && <span className="badge">{s.city}</span>}
+                  </div>
+                </div>
+                <div className="right">
+                  <div className={`money ${s.status === 'credited' ? 'green' : ['rto', 'cancelled'].includes(s.status) ? '' : 'yellow'}`}>{money(s.total)}</div>
+                  <div className="muted small">{dateOnly(s.created_at)}</div>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+      {open && <SaleDetail id={open} onClose={() => setOpen(null)} onChange={() => { reload(); onChange(); }} />}
+    </>
+  );
+}
+
+type Line = { product_id: string; qty: string; unit_price: string };
+
+function SaleNew({ onClose, onDone }: { onClose: () => void; onDone: () => void }) {
+  const toast = useToast();
+  const { data } = useLoad(() => api.get('/inventory/products'), []);
+  const products: any[] = data?.products ?? [];
+  const byId = useMemo(() => Object.fromEntries(products.map((p) => [p.id, p])), [products]);
+  const [f, setF] = useState({ party_name: '', party_mobile: '', city: '', channel: 'shiprocket', pay_mode: 'cod', courier: '', awb: '', note: '' });
+  const [lines, setLines] = useState<Line[]>([{ product_id: '', qty: '1', unit_price: '' }]);
+  const [busy, setBusy] = useState(false);
+  const set = (k: string) => (e: any) => setF({ ...f, [k]: e.target.value });
+  const setLine = (i: number, patch: Partial<Line>) => setLines(lines.map((l, j) => (j === i ? { ...l, ...patch } : l)));
+  const pick = (i: number, id: string) => setLine(i, { product_id: id, unit_price: id ? String(num(byId[id]?.sale_rate)) : '' });
+  const total = lines.reduce((a, l) => a + num(l.qty) * num(l.unit_price), 0);
+  const listTotal = lines.reduce((a, l) => a + num(l.qty) * num(byId[l.product_id]?.sale_rate), 0);
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const items = lines.filter((l) => l.product_id).map((l) => ({ product_id: l.product_id, qty: l.qty, unit_price: l.unit_price === '' ? null : l.unit_price }));
+    if (!items.length) return toast('Kam se kam ek item chuniye', 'err');
+    setBusy(true);
+    try {
+      const r = await api.post('/inventory/sales', { ...f, items });
+      toast(`${r.sale.sale_no} ban gaya · Hold mein`);
+      onDone();
+    } catch (err: any) { toast(err.message, 'err'); } finally { setBusy(false); }
+  };
+  return (
+    <Modal title="Maal bhejo (naya order)" onClose={onClose}>
+      <form onSubmit={submit}>
+        <Field label="Party / customer ka naam" required><input className="input" value={f.party_name} onChange={set('party_name')} required minLength={2} /></Field>
+        <div className="form-grid">
+          <Field label="Mobile"><input className="input" inputMode="tel" value={f.party_mobile} onChange={set('party_mobile')} /></Field>
+          <Field label="Shehar"><input className="input" value={f.city} onChange={set('city')} /></Field>
+        </div>
+        <div className="chips mb">{Object.entries(CHANNEL).map(([k, l]) => <button type="button" key={k} className={`chip ${f.channel === k ? 'on' : ''}`} onClick={() => setF({ ...f, channel: k })}>{l}</button>)}</div>
+        <div className="chips mb">{Object.entries(PAY_MODE).map(([k, l]) => <button type="button" key={k} className={`chip ${f.pay_mode === k ? 'on' : ''}`} onClick={() => setF({ ...f, pay_mode: k })}>{l}</button>)}</div>
+
+        <h3 className="mb">Items</h3>
+        {lines.map((l, i) => {
+          const p = byId[l.product_id];
+          const diff = p ? num(p.sale_rate) - num(l.unit_price) : 0;
+          return (
+            <div key={i} className="card" style={{ padding: 12, marginBottom: 10 }}>
+              <select className="input" value={l.product_id} onChange={(e) => pick(i, e.target.value)} aria-label="Item">
+                <option value="">— Item chuniye —</option>
+                {products.map((x) => <option key={x.id} value={x.id} disabled={num(x.stock_qty) <= 0}>{x.name} · {qtyFmt(x.stock_qty)} {x.unit} · {money(x.sale_rate)}</option>)}
+              </select>
+              <div className="form-grid" style={{ gridTemplateColumns: '1fr 1fr', marginTop: 10 }}>
+                <Field label={`Qty${p ? ` (${p.unit})` : ''}`}><input className="input" inputMode="decimal" value={l.qty} onChange={(e) => setLine(i, { qty: e.target.value })} /></Field>
+                <Field label="Is order ka rate (₹)"><input className="input" inputMode="decimal" value={l.unit_price} onChange={(e) => setLine(i, { unit_price: e.target.value })} /></Field>
+              </div>
+              {p && num(l.qty) > num(p.stock_qty) && <div className="hint err">Stock mein sirf {qtyFmt(p.stock_qty)} {p.unit} hai</div>}
+              {p && diff > 0 && <div className="hint warn">Rate {money(p.sale_rate)} se {money(diff)} kam · sirf is order mein. Baaki stock {money(p.sale_rate)} par hi rahega.</div>}
+              {lines.length > 1 && <button type="button" className="btn sm ghost" style={{ marginTop: 6 }} onClick={() => setLines(lines.filter((_, j) => j !== i))}>Hatao</button>}
+            </div>
+          );
+        })}
+        <button type="button" className="btn sm mb" onClick={() => setLines([...lines, { product_id: '', qty: '1', unit_price: '' }])}><Icon name="plus" size={16} /> Aur item</button>
+        <div className="alert info">Kul: <b>{money(total)}</b>{listTotal > total && <span> · rate se {money(listTotal - total)} kam</span>}<div className="small">Paisa bank mein aane tak ye order <b>Hold</b> mein rahega.</div></div>
+
+        <div className="form-grid">
+          <Field label="Courier"><input className="input" value={f.courier} onChange={set('courier')} placeholder="Delhivery" /></Field>
+          <Field label="AWB / tracking no." hint={<span className="hint">AWB daalne par order seedha "Shipped" hoga</span>}><input className="input" value={f.awb} onChange={set('awb')} /></Field>
+        </div>
+        <Field label="Note"><input className="input" value={f.note} onChange={set('note')} /></Field>
+        <button className="btn primary block" disabled={busy}>{busy ? 'Saving…' : 'Order banao · stock se nikalo'}</button>
+      </form>
+    </Modal>
+  );
+}
+
+function SaleDetail({ id, onClose, onChange }: { id: string; onClose: () => void; onChange: () => void }) {
+  const { user } = useSession();
+  const toast = useToast();
+  const manager = user!.role === 'owner' || user!.role === 'staff3';
+  const { data, error, loading, reload } = useLoad(() => api.get(`/inventory/sales/${id}`), [id]);
+  const [credit, setCredit] = useState(false);
+  const [ship, setShip] = useState(false);
+  const s = data?.sale;
+  const done = () => { reload(); onChange(); };
+  const move = async (status: string, extra: any = {}) => {
+    const ask = { rto: 'RTO mark karein? Maal wapas stock mein jud jayega.', cancelled: 'Order cancel karein? Maal wapas stock mein jud jayega.' }[status as 'rto'];
+    if (ask && !confirm(ask)) return;
+    try { await api.post(`/inventory/sales/${id}/status`, { status, ...extra }); toast(SALE_STATUS[status]); setShip(false); done(); } catch (e: any) { toast(e.message, 'err'); }
+  };
+  const steps: [string, string | null][] = s ? [
+    ['Packed · stock se nikla', s.packed_at], ['Shipped', s.shipped_at], ['Delivered', s.delivered_at],
+    ...(s.returned_at ? [['RTO · maal wapas aaya', s.returned_at] as [string, string]] : []),
+    ...(s.cancelled_at ? [['Cancelled', s.cancelled_at] as [string, string]] : []),
+    ['Paisa bank mein aaya', s.credited_at],
+  ] : [];
+  return (
+    <Modal title={s ? `${s.sale_no} · ${s.party_name}` : 'Order'} onClose={onClose}>
+      {loading && !data ? <Loading /> : error ? <ErrorBox msg={error} /> : (
+        <>
+          {s.is_late && <div className="alert err">Delivered hue kaafi din ho gaye, paisa abhi tak credit nahi hua.</div>}
+          {['packed', 'shipped', 'delivered'].includes(s.status) && <div className="alert warn small">⏳ Hold: {money(s.total)} · bank credit (UTR) aane tak</div>}
+          <dl className="kv">
+            <dt>Status</dt><dd><span className={`badge ${STATUS_TONE[s.status]}`}>{SALE_STATUS[s.status]}</span></dd>
+            <dt>Payment</dt><dd>{PAY_MODE[s.pay_mode]} · {CHANNEL[s.channel]}</dd>
+            {s.party_mobile && <><dt>Mobile</dt><dd><a href={`tel:${s.party_mobile}`}>{s.party_mobile}</a></dd></>}
+            {s.city && <><dt>Kahan gaya</dt><dd>{s.city}</dd></>}
+            {(s.courier || s.awb) && <><dt>Courier</dt><dd>{s.courier ?? '—'}{s.awb && <> · AWB <b>{s.awb}</b></>}</dd></>}
+            <dt>Banaya</dt><dd>{s.created_by_name}</dd>
+          </dl>
+          <div className="scroll-x mt">
+            <table className="tbl">
+              <thead><tr><th>Item</th><th className="num">Qty</th><th className="num">Rate</th><th className="num">Total</th></tr></thead>
+              <tbody>
+                {(s.items ?? []).map((i: any) => (
+                  <tr key={i.product_id}>
+                    <td>{i.name}<div className="muted small">{i.sku}</div></td>
+                    <td className="num">{qtyFmt(i.qty)} {i.unit}</td>
+                    <td className="num">{money(i.unit_price)}{num(i.unit_price) < num(i.list_price) && <div className="small" style={{ color: 'var(--orange)' }}>rate {money(i.list_price)}</div>}</td>
+                    <td className="num">{money(i.line_total)}</td>
+                  </tr>
+                ))}
+                <tr><td colSpan={3}><b>Kul</b>{num(s.list_total) > num(s.total) && <div className="muted small">{money(num(s.list_total) - num(s.total))} kam rate par</div>}</td><td className="num"><b>{money(s.total)}</b></td></tr>
+              </tbody>
+            </table>
+          </div>
+          {s.status === 'credited' && (
+            <div className="alert info mt small">
+              ✅ {money(s.credit_amount)} aaya · UTR <b>{s.credit_utr}</b> · {dateOnly(s.credit_date)} · {s.credited_by_name}
+              {num(s.credit_amount) < num(s.total) && <div style={{ color: 'var(--red)' }}>{money(num(s.total) - num(s.credit_amount))} kam aaya</div>}
+            </div>
+          )}
+          <h3 className="mt mb">Kab kya hua</h3>
+          <div className="timeline">
+            {steps.map(([l, t]) => (
+              <div key={l} className={`tl-item ${t ? (l.startsWith('Paisa') ? 'payment' : l.startsWith('RTO') || l === 'Cancelled' ? 'complaint' : 'transfer') : ''}`}>
+                <div style={{ fontWeight: 600, color: t ? undefined : 'var(--dim)' }}>{l}</div>
+                <div className="when">{t ? dateTime(t) : 'abhi nahi'}</div>
+              </div>
+            ))}
+          </div>
+          {s.note && <p className="muted small" style={{ whiteSpace: 'pre-wrap' }}>{s.note}</p>}
+
+          <div className="btn-row mt">
+            {s.status === 'packed' && <button className="btn sm primary" onClick={() => setShip(true)}>Shipped</button>}
+            {['packed', 'shipped'].includes(s.status) && <button className="btn sm" onClick={() => move('delivered')}>Delivered</button>}
+            {['packed', 'shipped', 'delivered'].includes(s.status) && manager && !(s.pay_mode === 'cod' && s.status !== 'delivered') && (
+              <button className="btn sm primary" onClick={() => setCredit(true)}><Icon name="rupee" size={16} /> Paisa aa gaya</button>
+            )}
+            {['shipped', 'delivered'].includes(s.status) && <button className="btn sm danger" onClick={() => move('rto')}>RTO</button>}
+            {s.status === 'packed' && manager && <button className="btn sm danger" onClick={() => move('cancelled')}>Cancel</button>}
+          </div>
+          {ship && <ShipForm s={s} onClose={() => setShip(false)} onSave={(x) => move('shipped', x)} />}
+          {credit && <CreditForm s={s} onClose={() => setCredit(false)} onDone={() => { setCredit(false); done(); }} />}
+        </>
+      )}
+    </Modal>
+  );
+}
+
+function ShipForm({ s, onClose, onSave }: { s: any; onClose: () => void; onSave: (x: any) => void }) {
+  const [courier, setCourier] = useState(s.courier ?? '');
+  const [awb, setAwb] = useState(s.awb ?? '');
+  return (
+    <Modal title="Shipped" onClose={onClose}>
+      <form onSubmit={(e) => { e.preventDefault(); onSave({ courier, awb }); }}>
+        <Field label="Courier"><input className="input" value={courier} onChange={(e) => setCourier(e.target.value)} /></Field>
+        <Field label="AWB / tracking no."><input className="input" value={awb} onChange={(e) => setAwb(e.target.value)} /></Field>
+        <button className="btn primary block">Save</button>
+      </form>
+    </Modal>
+  );
+}
+
+function CreditForm({ s, onClose, onDone }: { s: any; onClose: () => void; onDone: () => void }) {
+  const toast = useToast();
+  const [f, setF] = useState({ amount: String(num(s.total)), utr: '', credit_date: todayIST(), note: '' });
+  const [busy, setBusy] = useState(false);
+  const set = (k: string) => (e: any) => setF({ ...f, [k]: e.target.value });
+  const short = num(s.total) - num(f.amount);
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setBusy(true);
+    try { await api.post(`/inventory/sales/${s.id}/credit`, f); toast('Paisa credit · Hold khatam'); onDone(); } catch (err: any) { toast(err.message, 'err'); } finally { setBusy(false); }
+  };
+  return (
+    <Modal title="Paisa bank mein aaya" onClose={onClose}>
+      <p className="muted small" style={{ marginTop: -8 }}>Bank statement / Shiprocket COD remittance dekh kar hi bhariye.</p>
+      <form onSubmit={submit}>
+        <Field label="Kitna aaya (₹)" required><input className="input" inputMode="decimal" value={f.amount} onChange={set('amount')} required /></Field>
+        {short > 0 && <div className="hint warn mb">Bill se {money(short)} kam – owner ko alert jayega</div>}
+        <Field label="UTR / transaction no." required><input className="input" value={f.utr} onChange={set('utr')} required minLength={4} /></Field>
+        <Field label="Bank mein kab aaya" required><input className="input" type="date" value={f.credit_date} onChange={set('credit_date')} required max={todayIST()} /></Field>
+        <Field label="Note"><input className="input" value={f.note} onChange={set('note')} /></Field>
+        <button className="btn primary block" disabled={busy}>{busy ? 'Saving…' : 'Confirm · Hold hatao'}</button>
+      </form>
+    </Modal>
+  );
+}

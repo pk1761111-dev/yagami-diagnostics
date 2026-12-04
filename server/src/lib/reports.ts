@@ -1,3 +1,4 @@
+import { LATE_PAYMENT_DAYS, latePaymentSummary } from '../routes/inventory.js';
 import cron from 'node-cron';
 import { config } from '../config.js';
 import { pool, one, tx } from './db.js';
@@ -87,6 +88,11 @@ export async function sendDailyReminders(date = istToday()) {
           sent++;
         }
         if (u.role === 'staff3' || u.role === 'owner') {
+          const late = await latePaymentSummary(c);
+          if (late.n > 0) {
+            await notify(c, [u.id], { kind: 'late_payment', title: `Payment nahi aaya: ${late.n} order (₹${late.amt})`, body: `Delivered hue ${LATE_PAYMENT_DAYS}+ din ho gaye, bank mein credit nahi hua.`, priority: 'high', link: '/inventory?tab=orders&status=late' });
+            sent++;
+          }
           const p = (await c.query(
             `SELECT count(*) FILTER (WHERE c.payment_follow_up_date <= $1::date)::int AS due,
                     count(*) FILTER (WHERE b.overdue > 0)::int AS overdue,

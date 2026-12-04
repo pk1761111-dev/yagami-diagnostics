@@ -13,11 +13,13 @@ import { Reports, ReportView } from './pages/Reports';
 import { Notifications } from './pages/Notifications';
 import { Team } from './pages/Team';
 import { Audit } from './pages/Audit';
+import { Inventory } from './pages/Inventory';
 
 type NavItem = { to: string; label: string; icon: string; roles: Role[]; mobile?: boolean; fab?: boolean };
 const NAV: NavItem[] = [
   { to: '/', label: 'Home', icon: 'home', roles: ['owner', 'staff1', 'staff2', 'staff3'], mobile: true },
   { to: '/queue', label: 'Priority', icon: 'flag', roles: ['owner', 'staff3'], mobile: true },
+  { to: '/inventory', label: 'Stock', icon: 'box', roles: ['owner', 'staff1', 'staff2', 'staff3'], mobile: true },
   { to: '/customers', label: 'Customers', icon: 'users', roles: ['owner', 'staff1', 'staff2', 'staff3'], mobile: true },
   { to: '/customers/new', label: 'New enquiry', icon: 'plus', roles: ['owner', 'staff1', 'staff2', 'staff3'], mobile: true, fab: true },
   { to: '/payments', label: 'Payments', icon: 'rupee', roles: ['owner', 'staff3'], mobile: true },
@@ -90,6 +92,7 @@ function Shell() {
           <Route path="/customers" element={<Customers />} />
           <Route path="/customers/new" element={<CustomerNew />} />
           <Route path="/customers/:id" element={<CustomerDetail />} />
+          <Route path="/inventory" element={<Inventory />} />
           <Route path="/notifications" element={<Notifications />} />
           <Route path="/password" element={<ChangePassword />} />
           {(owner || user!.role === 'staff3') && <Route path="/queue" element={<Queue />} />}
@@ -102,7 +105,7 @@ function Shell() {
         </Routes>
       </div>
       <nav className="bottomnav">
-        {mobileItems.slice(0, 5).map((n) => (
+        {mobileItems.slice(0, 6).map((n) => (
           <NavLink key={n.to} to={n.to} end className={n.fab ? 'fab' : ''}>
             <span className="ic"><Icon name={n.icon} size={n.fab ? 24 : 22} /></span>
             {n.fab ? 'New' : n.label}

@@ -25,6 +25,7 @@ const P: Record<string, string> = {
   mute: 'M11 5L6 9H2v6h4l5 4zM23 9l-6 6M17 9l6 6',
   file: 'M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8zM14 2v6h6',
   download: 'M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4M7 10l5 5 5-5M12 15V3',
+  box: 'M21 8l-9-5-9 5 9 5 9-5zM3 8v8l9 5 9-5V8M12 13v8',
   swap: 'M16 3l4 4-4 4M20 7H4M8 21l-4-4 4-4M4 17h16',
 };
 export function Icon({ name, size = 22 }: { name: keyof typeof P | string; size?: number }) {

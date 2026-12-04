@@ -13,6 +13,7 @@ import { customersRouter } from './routes/customers.js';
 import { ordersRouter } from './routes/orders.js';
 import { paymentsRouter } from './routes/payments.js';
 import { filesRouter } from './routes/files.js';
+import { inventoryRouter } from './routes/inventory.js';
 import { auditRouter, backupRouter, cronRouter, dashboardRouter, notificationsRouter, queueRouter, reportsRouter, whatsappRouter } from './routes/misc.js';
 
 export function buildApp() {
@@ -55,6 +56,7 @@ export function buildApp() {
   app.use('/api/orders', ordersRouter);
   app.use('/api/payments', paymentsRouter);
   app.use('/api/files', filesRouter);
+  app.use('/api/inventory', inventoryRouter);
   app.use('/api/dashboard', dashboardRouter);
   app.use('/api/queue', queueRouter);
   app.use('/api/notifications', notificationsRouter);
