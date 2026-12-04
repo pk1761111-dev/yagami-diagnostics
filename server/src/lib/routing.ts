@@ -51,7 +51,6 @@ export async function transferCustomer(
   if (c.assigned_to === opts.toUserId) return false;
   const target = (await db.query(`SELECT id, name, role, active FROM users WHERE id=$1`, [opts.toUserId])).rows[0];
   if (!target || !target.active) throw bad('Target staff member is not active');
-  if (target.role === 'stock') throw bad('Stock Manager ko customer assign nahi ho sakta');
 
   await db.query(`UPDATE customers SET assigned_to=$1, updated_at=now() WHERE id=$2`, [opts.toUserId, c.id]);
   await db.query(

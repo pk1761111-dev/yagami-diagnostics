@@ -19,14 +19,14 @@ type NavItem = { to: string; label: string; icon: string; roles: Role[]; mobile?
 const NAV: NavItem[] = [
   { to: '/', label: 'Home', icon: 'home', roles: ['owner', 'staff1', 'staff2', 'staff3'], mobile: true },
   { to: '/queue', label: 'Priority', icon: 'flag', roles: ['owner', 'staff3'], mobile: true },
-  { to: '/inventory', label: 'Stock', icon: 'box', roles: ['owner', 'staff1', 'staff2', 'staff3', 'stock'], mobile: true },
+  { to: '/inventory', label: 'Stock', icon: 'box', roles: ['owner', 'staff1', 'staff2', 'staff3'], mobile: true },
   { to: '/customers', label: 'Customers', icon: 'users', roles: ['owner', 'staff1', 'staff2', 'staff3'], mobile: true },
   { to: '/customers/new', label: 'New enquiry', icon: 'plus', roles: ['owner', 'staff1', 'staff2', 'staff3'], mobile: true, fab: true },
   { to: '/payments', label: 'Payments', icon: 'rupee', roles: ['owner', 'staff3'], mobile: true },
   { to: '/reports', label: 'Reports', icon: 'chart', roles: ['owner'] },
   { to: '/team', label: 'Team', icon: 'team', roles: ['owner'] },
   { to: '/audit', label: 'Audit log', icon: 'shield', roles: ['owner'] },
-  { to: '/notifications', label: 'Alerts', icon: 'bell', roles: ['owner', 'staff1', 'staff2', 'staff3', 'stock'], mobile: true },
+  { to: '/notifications', label: 'Alerts', icon: 'bell', roles: ['owner', 'staff1', 'staff2', 'staff3'] },
 ];
 
 export function App() {
@@ -45,9 +45,10 @@ export function App() {
 function Shell() {
   const { user, unread, logout, soundOn, setSoundOn } = useSession();
   const nav = useNavigate();
-  const items = NAV.filter((n) => n.roles.includes(user!.role));
-  // Alerts sit in the top bar for everyone except the Stock Manager, whose bottom bar is otherwise tiny.
-  const mobileItems = items.filter((n) => n.mobile && (n.to !== '/notifications' || user!.role === 'stock'));
+  // Manager works as Owner, but Team and Audit log stay with the real Owner.
+  const admin = user!.realRole !== 'stock';
+  const items = NAV.filter((n) => n.roles.includes(user!.role) && (admin || !['/team', '/audit'].includes(n.to)));
+  const mobileItems = items.filter((n) => n.mobile);
   if (user!.role === 'staff1' || user!.role === 'staff2') mobileItems.push({ to: '/customers?followup=today', label: 'Follow-ups', icon: 'phone', roles: [] });
   const owner = user!.role === 'owner';
   const brand = (
@@ -86,16 +87,8 @@ function Shell() {
             <Icon name="bell" size={20} />
             {unread > 0 && <span className="dot">{unread > 99 ? '99+' : unread}</span>}
           </button>
-          <MoreMenu owner={owner} />
+          <MoreMenu owner={owner} admin={admin} />
         </header>
-        {user!.role === 'stock' ? (
-          <Routes>
-            <Route path="/inventory" element={<Inventory />} />
-            <Route path="/notifications" element={<Notifications />} />
-            <Route path="/password" element={<ChangePassword />} />
-            <Route path="*" element={<Navigate to="/inventory" replace />} />
-          </Routes>
-        ) : (
         <Routes>
           <Route path="/" element={<Dashboard />} />
           <Route path="/customers" element={<Customers />} />
@@ -108,11 +101,10 @@ function Shell() {
           {(owner || user!.role === 'staff3') && <Route path="/payments" element={<Payments />} />}
           {owner && <Route path="/reports" element={<Reports />} />}
           {owner && <Route path="/reports/:date" element={<ReportView />} />}
-          {owner && <Route path="/team" element={<Team />} />}
-          {owner && <Route path="/audit" element={<Audit />} />}
+          {owner && admin && <Route path="/team" element={<Team />} />}
+          {owner && admin && <Route path="/audit" element={<Audit />} />}
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
-        )}
       </div>
       <nav className="bottomnav">
         {mobileItems.slice(0, 6).map((n) => (
@@ -126,7 +118,7 @@ function Shell() {
   );
 }
 
-function MoreMenu({ owner }: { owner: boolean }) {
+function MoreMenu({ owner, admin }: { owner: boolean; admin: boolean }) {
   const [open, setOpen] = useState(false);
   const { logout, user } = useSession();
   const nav = useNavigate();
@@ -138,8 +130,8 @@ function MoreMenu({ owner }: { owner: boolean }) {
         <div className="card" style={{ position: 'absolute', right: 0, top: 52, width: 230, padding: 8, zIndex: 40, boxShadow: '0 12px 40px rgba(0,0,0,.5)' }} onMouseLeave={() => setOpen(false)}>
           <div style={{ padding: '8px 10px 10px' }}><b>{user!.name}</b><div className="muted small">{user!.roleLabel}</div></div>
           {owner && <button className="btn ghost block sm" style={{ justifyContent: 'flex-start' }} onClick={() => go('/reports')}><Icon name="chart" size={18} /> Daily reports</button>}
-          {owner && <button className="btn ghost block sm" style={{ justifyContent: 'flex-start', marginTop: 4 }} onClick={() => go('/team')}><Icon name="team" size={18} /> Team</button>}
-          {owner && <button className="btn ghost block sm" style={{ justifyContent: 'flex-start', marginTop: 4 }} onClick={() => go('/audit')}><Icon name="shield" size={18} /> Audit log</button>}
+          {owner && admin && <button className="btn ghost block sm" style={{ justifyContent: 'flex-start', marginTop: 4 }} onClick={() => go('/team')}><Icon name="team" size={18} /> Team</button>}
+          {owner && admin && <button className="btn ghost block sm" style={{ justifyContent: 'flex-start', marginTop: 4 }} onClick={() => go('/audit')}><Icon name="shield" size={18} /> Audit log</button>}
           <button className="btn ghost block sm" style={{ justifyContent: 'flex-start', marginTop: 4 }} onClick={() => go('/password')}><Icon name="shield" size={18} /> Change password</button>
           {(window as any).YG && <button className="btn ghost block sm" style={{ justifyContent: 'flex-start', marginTop: 4 }} onClick={() => confirm('Server link badalna hai?') && (window as any).YG.changeServer()}><Icon name="swap" size={18} /> Server link badlein</button>}
           <button className="btn ghost block sm" style={{ justifyContent: 'flex-start', marginTop: 4 }} onClick={logout}><Icon name="logout" size={18} /> Log out</button>

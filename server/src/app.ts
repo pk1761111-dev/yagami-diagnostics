@@ -49,11 +49,11 @@ export function buildApp() {
   });
   app.use('/api', loadSession, csrfGuard);
 
-  // Stock Manager login: inventory only, never CRM leads / payments.
+  // Manager login: Owner-level work access, but the Team (users), Audit log and Backup stay with the real Owner.
   app.use('/api', (req, _res, next) => {
-    if (req.user?.role !== 'stock') return next();
-    const ok = ['/auth', '/inventory', '/notifications', '/health'].some((p) => req.path === p || req.path.startsWith(p + '/'));
-    next(ok ? undefined : new HttpError(403, 'Stock Manager login sirf Inventory dekh sakta hai'));
+    if (req.user?.realRole !== 'stock') return next();
+    const adminOnly = req.path.startsWith('/audit') || req.path.startsWith('/backup') || (req.path.startsWith('/users') && req.method !== 'GET');
+    next(adminOnly ? new HttpError(403, 'Team aur Audit log sirf Owner ke liye hain') : undefined);
   });
 
   app.get('/api/health', async (_req, res) => res.json({ ok: true, demoMode: config.demoMode, time: new Date().toISOString() }));

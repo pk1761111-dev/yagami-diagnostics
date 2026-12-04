@@ -2,7 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useRef, useState, ty
 import { api, setUnauthorizedHandler } from './api';
 
 export type Role = 'owner' | 'staff1' | 'staff2' | 'staff3' | 'stock';
-export interface User { id: string; name: string; username: string; role: Role; roleLabel: string; must_change_password: boolean; mobile?: string }
+export interface User { id: string; name: string; username: string; role: Role; realRole?: Role; roleLabel: string; must_change_password: boolean; mobile?: string }
 
 interface Session {
   user: User | null;
@@ -58,7 +58,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const refresh = useCallback(async () => {
     try {
       const r = await api.get('/auth/me');
-      setUser(r.user);
+      setUser(asWorkingUser(r.user));
       setDemo(r.demoMode);
     } catch {
       setUser(null);
@@ -96,7 +96,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
 
   const login = async (username: string, password: string) => {
     const r = await api.post('/auth/login', { username, password });
-    setUser(r.user);
+    setUser(asWorkingUser(r.user));
     await refresh();
     if ('Notification' in window && Notification.permission === 'default') Notification.requestPermission().catch(() => {});
   };
@@ -115,4 +115,9 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       {children}
     </Ctx.Provider>
   );
+}
+
+/** The Manager ('stock') works with the Owner's screens; realRole keeps who they really are. */
+function asWorkingUser(u: User): User {
+  return u.role === 'stock' ? { ...u, realRole: 'stock', role: 'owner' } : { ...u, realRole: u.role };
 }

@@ -153,37 +153,75 @@ describe('stock value and selling below the master rate', () => {
   });
 });
 
-describe('Stock Manager login', () => {
-  let sm: any;
+describe('Manager login: full access, Owner is notified of every stock/payment change', () => {
+  let mg: any;
+  const watch = async () => (await pool.query(`SELECT title, body, priority FROM notifications WHERE user_id=$1 AND kind='owner_watch' ORDER BY id`, [ids.owner])).rows;
   beforeAll(async () => {
-    const r = await owner.post('/api/users', { name: 'Vikas Stock', username: 'vikas', role: 'stock' });
+    const r = await owner.post('/api/users', { name: 'Vikas', username: 'vikas', role: 'stock' });
     expect(r.status).toBe(201);
-    ids.sm = r.body.user?.id ?? (await pool.query(`SELECT id FROM users WHERE username='vikas'`)).rows[0].id;
-    const tmp = (await agentFor('vikas', r.body.temporaryPassword));
-    await tmp.post('/api/auth/change-password', { currentPassword: r.body.temporaryPassword, newPassword: 'StockMan12345' });
-    sm = await agentFor('vikas', 'StockMan12345');
+    ids.mg = (await pool.query(`SELECT id FROM users WHERE username='vikas'`)).rows[0].id;
+    const tmp = await agentFor('vikas', r.body.temporaryPassword);
+    await tmp.post('/api/auth/change-password', { currentPassword: r.body.temporaryPassword, newPassword: 'Manager12345' });
+    mg = await agentFor('vikas', 'Manager12345');
   });
 
-  it('runs inventory: add item, stock in, sell, mark credited', async () => {
-    const p = (await sm.post('/api/inventory/products', { name: 'Activa Harness', sale_rate: 700, opening_qty: 5 })).body.product;
-    expect(p.sku).toBeTruthy();
-    expect((await sm.post(`/api/inventory/products/${p.id}/stock-in`, { qty: 5 })).status).toBe(200);
-    const s = (await sm.post('/api/inventory/sales', { party_name: 'Shop', pay_mode: 'prepaid', items: [{ product_id: p.id, qty: 1 }] })).body.sale;
-    const c = await sm.post(`/api/inventory/sales/${s.id}/credit`, { amount: 700, utr: 'SMUTR001', credit_date: istToday() });
-    expect(c.status).toBe(200);
-    expect((await sm.patch(`/api/inventory/products/${p.id}`, { sale_rate: 650 })).status).toBe(403);
+  it('has owner-level access to CRM and inventory, including master rates', async () => {
+    expect((await mg.get('/api/customers')).status).toBe(200);
+    expect((await mg.get('/api/payments')).status).toBe(200);
+    expect((await mg.get('/api/dashboard')).body.role).toBe('owner');
+    expect((await mg.get('/api/reports')).status).toBe(200);
+    const me = (await mg.get('/api/auth/me')).body.user;
+    expect(me.role).toBe('stock');
+    expect(me.roleLabel).toMatch(/Manager/);
   });
 
-  it('cannot open CRM customers, payments or dashboard', async () => {
-    expect((await sm.get('/api/customers')).status).toBe(403);
-    expect((await sm.get('/api/payments')).status).toBe(403);
-    expect((await sm.get('/api/dashboard')).status).toBe(403);
-    expect((await sm.get('/api/notifications')).status).not.toBe(403);
+  it('cannot manage the team or read the audit log', async () => {
+    expect((await mg.post('/api/users', { name: 'Hacker', username: 'hx', role: 'owner' })).status).toBe(403);
+    expect((await mg.patch(`/api/users/${ids.owner}`, { active: false })).status).toBe(403);
+    expect((await mg.get('/api/audit')).status).toBe(403);
   });
 
-  it('gets low-stock alerts', async () => {
+  it('every stock and payment change by the Manager reaches the Owner', async () => {
+    const start = (await watch()).length;
+    const p = (await mg.post('/api/inventory/products', { name: 'Activa Harness', sale_rate: 700, opening_qty: 5, min_stock: 1 })).body.product;
+    await mg.post(`/api/inventory/products/${p.id}/stock-in`, { qty: 5, supplier: 'Wire Co' });
+    expect((await mg.patch(`/api/inventory/products/${p.id}`, { sale_rate: 650 })).status).toBe(200);
+    const s = (await mg.post('/api/inventory/sales', { party_name: 'Shop One', pay_mode: 'prepaid', items: [{ product_id: p.id, qty: 1, unit_price: 600 }] })).body.sale;
+    expect((await mg.post(`/api/inventory/sales/${s.id}/credit`, { amount: 600, utr: 'MGUTR001', credit_date: istToday() })).status).toBe(200);
+    expect((await mg.post(`/api/inventory/products/${p.id}/adjust`, { qty: -1, reason: 'Damaged piece' })).status).toBe(200);
+
+    const w = (await watch()).slice(start);
+    const titles = w.map((x) => x.title).join(' | ');
+    expect(titles).toMatch(/Naya item: Activa Harness/);
+    expect(titles).toMatch(/Stock In: Activa Harness \+5/);
+    expect(titles).toMatch(/Item badla: Activa Harness/);
+    expect(titles).toMatch(/Maal nikla: YS-\d+ Shop One/);
+    expect(titles).toMatch(/Paisa credit mark/);
+    expect(titles).toMatch(/Stock correction/);
+    expect(w.find((x) => x.title.startsWith('Item badla')).body).toMatch(/rate ₹700 → ₹650/);
+    expect(w.find((x) => x.title.startsWith('Maal nikla')).body).toMatch(/Vikas.*@ ₹600 \(rate ₹650\)/);
+    expect(w.every((x) => x.body.startsWith('Vikas'))).toBe(true);
+  });
+
+  it("the Owner's own changes do not notify the Owner", async () => {
+    const start = (await watch()).length;
+    const p = (await owner.post('/api/inventory/products', { name: 'Owner Item', sale_rate: 100, opening_qty: 2 })).body.product;
+    await owner.post(`/api/inventory/products/${p.id}/stock-in`, { qty: 1 });
+    expect((await watch()).length).toBe(start);
+  });
+
+  it('staff changes also reach the Owner', async () => {
+    const start = (await watch()).length;
+    const p = (await pool.query(`SELECT id FROM products WHERE name='Owner Item'`)).rows[0];
+    await s1.post(`/api/inventory/products/${p.id}/stock-in`, { qty: 3 });
+    const w = (await watch()).slice(start);
+    expect(w.length).toBe(1);
+    expect(w[0].body).toMatch(/^Asha/);
+  });
+
+  it('Manager gets low-stock alerts', async () => {
     const p = (await owner.post('/api/inventory/products', { name: 'Low Test', sale_rate: 10, opening_qty: 3, min_stock: 2 })).body.product;
     await owner.post('/api/inventory/sales', { party_name: 'Test Party', items: [{ product_id: p.id, qty: 1 }] });
-    expect((await notes(ids.sm, 'low_stock')).length).toBeGreaterThan(0);
+    expect((await notes(ids.mg, 'low_stock')).length).toBeGreaterThan(0);
   });
 });

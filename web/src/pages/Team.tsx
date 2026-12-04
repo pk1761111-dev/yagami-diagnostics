@@ -3,7 +3,7 @@ import { api, dateOnly } from '../api';
 import { useSession } from '../session';
 import { Empty, ErrorBox, Field, Loading, Modal, useLoad, useToast } from '../ui';
 
-const ROLES: Record<string, string> = { owner: 'Owner / Admin', staff1: 'Staff 1 – Phone calls', staff2: 'Staff 2 – WhatsApp', staff3: 'Staff 3 – Dealers & payments', stock: 'Stock Manager – sirf Inventory' };
+const ROLES: Record<string, string> = { owner: 'Owner / Admin', staff1: 'Staff 1 – Phone calls', staff2: 'Staff 2 – WhatsApp', staff3: 'Staff 3 – Dealers & payments', stock: 'Manager – full access (changes Owner ko notify)' };
 
 export function Team() {
   const { user } = useSession();

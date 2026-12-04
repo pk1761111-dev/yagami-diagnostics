@@ -312,7 +312,7 @@ function TransferModal({ c, onClose, onDone }: any) {
   const { user } = useSession();
   const { data } = useLoad(() => api.get('/users'), []);
   const owner = user!.role === 'owner';
-  const options = (data?.users ?? []).filter((u: any) => (u.active ?? true) && u.role !== 'stock' && u.id !== c.assigned_to && (owner || u.role === 'staff3'));
+  const options = (data?.users ?? []).filter((u: any) => (u.active ?? true) && u.id !== c.assigned_to && (owner || u.role === 'staff3'));
   const [to, setTo] = useState('');
   const [reason, setReason] = useState(owner ? '' : 'Payment pending');
   const target = to || options[0]?.id;

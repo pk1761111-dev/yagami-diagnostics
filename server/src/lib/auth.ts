@@ -10,6 +10,8 @@ export interface AuthUser {
   name: string;
   username: string;
   role: Role;
+  /** Role stored in the database. A Manager ('stock') works with role 'owner' but keeps realRole 'stock'. */
+  realRole: Role;
   must_change_password: boolean;
   session_id: string;
 }
@@ -29,7 +31,7 @@ export const ROLE_LABEL: Record<Role, string> = {
   staff1: 'Staff 1 – Calls',
   staff2: 'Staff 2 – WhatsApp',
   staff3: 'Staff 3 – Dealers & Payments',
-  stock: 'Stock Manager',
+  stock: 'Manager – full access',
 };
 
 export const hashPassword = (p: string) => bcrypt.hash(p, 12);
@@ -66,7 +68,8 @@ export async function loadSession(req: Request, _res: Response, next: NextFuncti
     [sha256(token)],
   );
   if (row) {
-    req.user = row as AuthUser;
+    // The Manager gets the Owner's working access; owner-only admin areas are fenced off in app.ts.
+    req.user = { ...row, realRole: row.role, role: row.role === 'stock' ? 'owner' : row.role } as AuthUser;
     // cheap sliding "last seen" (at most once a minute)
     q(`UPDATE sessions SET last_seen = now() WHERE id=$1 AND last_seen < now() - interval '1 minute'`, [row.session_id]).catch(() => {});
   }
