@@ -1,0 +1,16 @@
+{
+  "name": "yagami-crm-desktop",
+  "productName": "YAGAMI AI",
+  "version": "1.0.0",
+  "description": "YAGAMI AI – Sales & Payment Control (laptop app)",
+  "main": "main.js",
+  "private": true,
+  "scripts": {
+    "start": "electron .",
+    "pack:win": "electron-packager . \"YAGAMI AI\" --platform=win32 --arch=x64 --icon=icon.ico --out=dist --overwrite --asar --ignore=^/dist --ignore=^/build-icon.js --app-copyright=\"YAGAMI WIRE HARNESS\" --win32metadata.CompanyName=\"YAGAMI WIRE HARNESS\" --win32metadata.FileDescription=\"YAGAMI AI\" --win32metadata.ProductName=\"YAGAMI AI\""
+  },
+  "devDependencies": {
+    "@electron/packager": "^20.3.1",
+    "electron": "^45.6.1"
+  }
+}
