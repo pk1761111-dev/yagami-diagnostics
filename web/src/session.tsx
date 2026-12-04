@@ -1,7 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import { api, setUnauthorizedHandler } from './api';
 
-export type Role = 'owner' | 'staff1' | 'staff2' | 'staff3';
+export type Role = 'owner' | 'staff1' | 'staff2' | 'staff3' | 'stock';
 export interface User { id: string; name: string; username: string; role: Role; roleLabel: string; must_change_password: boolean; mobile?: string }
 
 interface Session {

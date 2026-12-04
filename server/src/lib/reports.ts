@@ -87,7 +87,7 @@ export async function sendDailyReminders(date = istToday()) {
           await notify(c, [u.id], { kind: 'followup_reminder', title: `Follow-ups today: ${f.today}${f.overdue ? ` (+${f.overdue} overdue)` : ''}`, body: 'Open "My follow-ups" to call these customers.', priority: f.overdue ? 'high' : 'normal', link: '/customers?followup=today' });
           sent++;
         }
-        if (u.role === 'staff3' || u.role === 'owner') {
+        if (u.role === 'staff3' || u.role === 'owner' || u.role === 'stock') {
           const late = await latePaymentSummary(c);
           if (late.n > 0) {
             await notify(c, [u.id], { kind: 'late_payment', title: `Payment nahi aaya: ${late.n} order (₹${late.amt})`, body: `Delivered hue ${LATE_PAYMENT_DAYS}+ din ho gaye, bank mein credit nahi hua.`, priority: 'high', link: '/inventory?tab=orders&status=late' });

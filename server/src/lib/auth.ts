@@ -4,7 +4,7 @@ import { config } from '../config.js';
 import { one, q } from './db.js';
 import { HttpError, randomToken, sha256 } from './util.js';
 
-export type Role = 'owner' | 'staff1' | 'staff2' | 'staff3';
+export type Role = 'owner' | 'staff1' | 'staff2' | 'staff3' | 'stock';
 export interface AuthUser {
   id: string;
   name: string;
@@ -29,6 +29,7 @@ export const ROLE_LABEL: Record<Role, string> = {
   staff1: 'Staff 1 – Calls',
   staff2: 'Staff 2 – WhatsApp',
   staff3: 'Staff 3 – Dealers & Payments',
+  stock: 'Stock Manager',
 };
 
 export const hashPassword = (p: string) => bcrypt.hash(p, 12);

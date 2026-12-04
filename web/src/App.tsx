@@ -19,14 +19,14 @@ type NavItem = { to: string; label: string; icon: string; roles: Role[]; mobile?
 const NAV: NavItem[] = [
   { to: '/', label: 'Home', icon: 'home', roles: ['owner', 'staff1', 'staff2', 'staff3'], mobile: true },
   { to: '/queue', label: 'Priority', icon: 'flag', roles: ['owner', 'staff3'], mobile: true },
-  { to: '/inventory', label: 'Stock', icon: 'box', roles: ['owner', 'staff1', 'staff2', 'staff3'], mobile: true },
+  { to: '/inventory', label: 'Stock', icon: 'box', roles: ['owner', 'staff1', 'staff2', 'staff3', 'stock'], mobile: true },
   { to: '/customers', label: 'Customers', icon: 'users', roles: ['owner', 'staff1', 'staff2', 'staff3'], mobile: true },
   { to: '/customers/new', label: 'New enquiry', icon: 'plus', roles: ['owner', 'staff1', 'staff2', 'staff3'], mobile: true, fab: true },
   { to: '/payments', label: 'Payments', icon: 'rupee', roles: ['owner', 'staff3'], mobile: true },
   { to: '/reports', label: 'Reports', icon: 'chart', roles: ['owner'] },
   { to: '/team', label: 'Team', icon: 'team', roles: ['owner'] },
   { to: '/audit', label: 'Audit log', icon: 'shield', roles: ['owner'] },
-  { to: '/notifications', label: 'Alerts', icon: 'bell', roles: ['owner', 'staff1', 'staff2', 'staff3'] },
+  { to: '/notifications', label: 'Alerts', icon: 'bell', roles: ['owner', 'staff1', 'staff2', 'staff3', 'stock'], mobile: true },
 ];
 
 export function App() {
@@ -46,7 +46,8 @@ function Shell() {
   const { user, unread, logout, soundOn, setSoundOn } = useSession();
   const nav = useNavigate();
   const items = NAV.filter((n) => n.roles.includes(user!.role));
-  const mobileItems = items.filter((n) => n.mobile);
+  // Alerts sit in the top bar for everyone except the Stock Manager, whose bottom bar is otherwise tiny.
+  const mobileItems = items.filter((n) => n.mobile && (n.to !== '/notifications' || user!.role === 'stock'));
   if (user!.role === 'staff1' || user!.role === 'staff2') mobileItems.push({ to: '/customers?followup=today', label: 'Follow-ups', icon: 'phone', roles: [] });
   const owner = user!.role === 'owner';
   const brand = (
@@ -87,6 +88,14 @@ function Shell() {
           </button>
           <MoreMenu owner={owner} />
         </header>
+        {user!.role === 'stock' ? (
+          <Routes>
+            <Route path="/inventory" element={<Inventory />} />
+            <Route path="/notifications" element={<Notifications />} />
+            <Route path="/password" element={<ChangePassword />} />
+            <Route path="*" element={<Navigate to="/inventory" replace />} />
+          </Routes>
+        ) : (
         <Routes>
           <Route path="/" element={<Dashboard />} />
           <Route path="/customers" element={<Customers />} />
@@ -103,6 +112,7 @@ function Shell() {
           {owner && <Route path="/audit" element={<Audit />} />}
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
+        )}
       </div>
       <nav className="bottomnav">
         {mobileItems.slice(0, 6).map((n) => (

@@ -49,6 +49,13 @@ export function buildApp() {
   });
   app.use('/api', loadSession, csrfGuard);
 
+  // Stock Manager login: inventory only, never CRM leads / payments.
+  app.use('/api', (req, _res, next) => {
+    if (req.user?.role !== 'stock') return next();
+    const ok = ['/auth', '/inventory', '/notifications', '/health'].some((p) => req.path === p || req.path.startsWith(p + '/'));
+    next(ok ? undefined : new HttpError(403, 'Stock Manager login sirf Inventory dekh sakta hai'));
+  });
+
   app.get('/api/health', async (_req, res) => res.json({ ok: true, demoMode: config.demoMode, time: new Date().toISOString() }));
   app.use('/api/auth', authRouter);
   app.use('/api/users', usersRouter);

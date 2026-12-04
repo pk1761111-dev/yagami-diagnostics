@@ -152,3 +152,38 @@ describe('stock value and selling below the master rate', () => {
     expect((await product(r.body.product.id)).stock_value).toBe('653.25');
   });
 });
+
+describe('Stock Manager login', () => {
+  let sm: any;
+  beforeAll(async () => {
+    const r = await owner.post('/api/users', { name: 'Vikas Stock', username: 'vikas', role: 'stock' });
+    expect(r.status).toBe(201);
+    ids.sm = r.body.user?.id ?? (await pool.query(`SELECT id FROM users WHERE username='vikas'`)).rows[0].id;
+    const tmp = (await agentFor('vikas', r.body.temporaryPassword));
+    await tmp.post('/api/auth/change-password', { currentPassword: r.body.temporaryPassword, newPassword: 'StockMan12345' });
+    sm = await agentFor('vikas', 'StockMan12345');
+  });
+
+  it('runs inventory: add item, stock in, sell, mark credited', async () => {
+    const p = (await sm.post('/api/inventory/products', { name: 'Activa Harness', sale_rate: 700, opening_qty: 5 })).body.product;
+    expect(p.sku).toBeTruthy();
+    expect((await sm.post(`/api/inventory/products/${p.id}/stock-in`, { qty: 5 })).status).toBe(200);
+    const s = (await sm.post('/api/inventory/sales', { party_name: 'Shop', pay_mode: 'prepaid', items: [{ product_id: p.id, qty: 1 }] })).body.sale;
+    const c = await sm.post(`/api/inventory/sales/${s.id}/credit`, { amount: 700, utr: 'SMUTR001', credit_date: istToday() });
+    expect(c.status).toBe(200);
+    expect((await sm.patch(`/api/inventory/products/${p.id}`, { sale_rate: 650 })).status).toBe(403);
+  });
+
+  it('cannot open CRM customers, payments or dashboard', async () => {
+    expect((await sm.get('/api/customers')).status).toBe(403);
+    expect((await sm.get('/api/payments')).status).toBe(403);
+    expect((await sm.get('/api/dashboard')).status).toBe(403);
+    expect((await sm.get('/api/notifications')).status).not.toBe(403);
+  });
+
+  it('gets low-stock alerts', async () => {
+    const p = (await owner.post('/api/inventory/products', { name: 'Low Test', sale_rate: 10, opening_qty: 3, min_stock: 2 })).body.product;
+    await owner.post('/api/inventory/sales', { party_name: 'Test Party', items: [{ product_id: p.id, qty: 1 }] });
+    expect((await notes(ids.sm, 'low_stock')).length).toBeGreaterThan(0);
+  });
+});

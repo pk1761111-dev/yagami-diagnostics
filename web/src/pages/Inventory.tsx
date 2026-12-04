@@ -59,7 +59,7 @@ export function Inventory() {
 // ---------------------------------------------------------------- stock tab
 function StockTab({ tick, onChange }: { tick: number; onChange: () => void }) {
   const { user } = useSession();
-  const manager = user!.role === 'owner' || user!.role === 'staff3';
+  const manager = ['owner', 'staff3', 'stock'].includes(user!.role);
   const [params, setParams] = useSearchParams();
   const low = params.get('low') === '1';
   const [kind, setKind] = useState('');
@@ -209,7 +209,7 @@ function StockIn({ p, onClose, onDone }: { p: any; onClose: () => void; onDone: 
 function ProductDetail({ id, onClose, onChange }: { id: string; onClose: () => void; onChange: () => void }) {
   const { user } = useSession();
   const toast = useToast();
-  const manager = user!.role === 'owner' || user!.role === 'staff3';
+  const manager = ['owner', 'staff3', 'stock'].includes(user!.role);
   const { data, error, loading, reload } = useLoad(() => api.get(`/inventory/products/${id}`), [id]);
   const [edit, setEdit] = useState(false);
   const [stockIn, setStockIn] = useState(false);
@@ -394,7 +394,7 @@ function SaleNew({ onClose, onDone }: { onClose: () => void; onDone: () => void 
 function SaleDetail({ id, onClose, onChange }: { id: string; onClose: () => void; onChange: () => void }) {
   const { user } = useSession();
   const toast = useToast();
-  const manager = user!.role === 'owner' || user!.role === 'staff3';
+  const manager = ['owner', 'staff3', 'stock'].includes(user!.role);
   const { data, error, loading, reload } = useLoad(() => api.get(`/inventory/sales/${id}`), [id]);
   const [credit, setCredit] = useState(false);
   const [ship, setShip] = useState(false);

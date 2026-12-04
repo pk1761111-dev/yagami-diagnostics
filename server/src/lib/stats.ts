@@ -63,7 +63,7 @@ export async function dayStats(db: Db, date: string) {
        (SELECT count(*) FROM payments p WHERE p.verified_by=u.id AND p.verified_at >= ist_day_start($1::date) AND p.verified_at < ist_day_start($1::date+1))::int AS verified,
        (SELECT count(*) FROM customers c WHERE c.assigned_to=u.id AND c.follow_up_date=$1::date AND c.lead_status NOT IN ('won','lost'))::int AS followups_due,
        (SELECT count(*) FROM customers c WHERE c.assigned_to=u.id AND c.lead_status NOT IN ('won','lost'))::int AS open_leads
-     FROM users u WHERE u.active ORDER BY u.role, u.name`, D)).rows.map((s) => ({ ...s, missed_followups: missed.filter((m) => m.assigned_to === s.id).length }));
+     FROM users u WHERE u.active AND u.role <> 'stock' ORDER BY u.role, u.name`, D)).rows.map((s) => ({ ...s, missed_followups: missed.filter((m) => m.assigned_to === s.id).length }));
 
   return {
     date,

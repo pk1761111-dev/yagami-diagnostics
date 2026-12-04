@@ -29,11 +29,12 @@ const qty = z
 const dateStr = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
 const text = (max: number) => z.string().trim().max(max).optional().nullable().transform((v) => (v === undefined ? undefined : v || null));
 
-const MANAGERS = ['owner', 'staff3'] as const;
-const isManager = (u: AuthUser) => u.role === 'owner' || u.role === 'staff3';
+// Owner, Staff 3 and the Stock Manager run inventory; only the Owner changes master rates.
+const MANAGERS = ['owner', 'staff3', 'stock'] as const;
+const isManager = (u: AuthUser) => (MANAGERS as readonly string[]).includes(u.role);
 
 async function stockAlertTargets(c: pg.PoolClient) {
-  return (await c.query(`SELECT id FROM users WHERE active AND role IN ('owner','staff3')`)).rows.map((r) => r.id as string);
+  return (await c.query(`SELECT id FROM users WHERE active AND role IN ('owner','staff3','stock')`)).rows.map((r) => r.id as string);
 }
 
 /**
@@ -314,7 +315,7 @@ const NEXT: Record<string, string[]> = {
 inventoryRouter.post('/sales/:id/status', requireAuth(), async (req, res) => {
   const u = req.user!;
   const b = z.object({ status: z.enum(['shipped', 'delivered', 'rto', 'cancelled']), courier: text(60), awb: text(60), note: text(300) }).parse(req.body);
-  if (b.status === 'cancelled' && !isManager(u)) throw forbidden('Order cancel sirf Owner / Staff 3 kar sakte hain');
+  if (b.status === 'cancelled' && !isManager(u)) throw forbidden('Order cancel sirf Owner / Staff 3 / Stock Manager kar sakte hain');
   const out = await tx(async (c) => {
     const before = (await c.query(`SELECT * FROM sales WHERE id=$1 FOR UPDATE`, [req.params.id])).rows[0];
     if (!before) throw notFound('Order not found');
