@@ -308,8 +308,13 @@ inventoryRouter.post('/sales', requireAuth(), async (req, res) => {
       awb: text(60),
       note: text(500),
       items: z.array(z.object({ product_id: z.string().uuid(), qty, unit_price: money.optional().nullable() })).min(1).max(50),
+      // Paid on the spot (Stock Out screen): cash, or online with its UTR. COD is never paid on the spot.
+      paid_method: z.enum(['cash', 'online']).optional().nullable(),
+      paid_utr: text(60),
     })
     .parse(req.body);
+  if (b.paid_method && b.pay_mode === 'cod') throw bad('COD ka paisa delivery ke baad UTR se aata hai');
+  if (b.paid_method === 'online' && (!b.paid_utr || b.paid_utr.length < 4)) throw bad('Online payment ka UTR ID daaliye');
   const ids = b.items.map((i) => i.product_id);
   if (new Set(ids).size !== ids.length) throw bad('Ek item ek order mein ek hi baar daaliye (quantity badha dijiye)');
   const sale = await tx(async (c) => {
@@ -339,6 +344,19 @@ inventoryRouter.post('/sales', requireAuth(), async (req, res) => {
       [s.id],
     )).rows[0];
     await audit(c, { actor: u.id, action: 'sale.create', entity: 'sale', id: t.id, after: { ...t, items: b.items }, ip: req.ip });
+    if (b.paid_method) {
+      const utr = b.paid_method === 'online' ? b.paid_utr! : null;
+      if (utr) {
+        const dup = (await c.query(`SELECT sale_no FROM sales WHERE lower(credit_utr)=lower($1)`, [utr])).rows[0];
+        if (dup) throw conflict(`Ye UTR pehle hi ${dup.sale_no} mein laga hai`);
+      }
+      const paid = (await c.query(
+        `UPDATE sales SET credited_at=now(), credit_amount=total, credit_method=$1, credit_utr=$2, credit_date=ist_today(), credited_by=$3, updated_at=now()
+          WHERE id=$4 RETURNING *`,
+        [b.paid_method, utr, u.id, t.id],
+      )).rows[0];
+      await audit(c, { actor: u.id, action: 'sale.credit', entity: 'sale', id: t.id, before: t, after: paid, ip: req.ip });
+    }
     return t;
   });
   res.status(201).json({ sale: await one(`${SALE_SELECT} WHERE s.id=$1`, [sale.id]) });

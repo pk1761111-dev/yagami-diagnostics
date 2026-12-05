@@ -360,3 +360,44 @@ describe('simple screens', () => {
     expect(c.body.sale.on_hold).toBe(false);
   });
 });
+
+describe('stock out with payment type', () => {
+  let p: any;
+  beforeAll(async () => {
+    p = (await owner.post('/api/inventory/products', { name: 'Out Test', sale_rate: 1000, opening_qty: 10 })).body.product;
+  });
+  const out = (body: any) => s1.post('/api/inventory/sales', { party_name: 'Suresh', party_mobile: '9876543210', items: [{ product_id: p.id, qty: 1 }], ...body });
+
+  it('cash is paid at once and stock drops', async () => {
+    const r = await out({ paid_method: 'cash' });
+    expect(r.status).toBe(201);
+    expect(r.body.sale.on_hold).toBe(false);
+    expect(r.body.sale.credit_method).toBe('cash');
+    expect(Number((await owner.get(`/api/inventory/products/${p.id}`)).body.product.stock_qty)).toBe(9);
+  });
+
+  it('online needs a UTR; with it the sale is paid', async () => {
+    expect((await out({ paid_method: 'online' })).status).toBe(400);
+    const r = await out({ paid_method: 'online', paid_utr: 'OUTUTR01' });
+    expect(r.body.sale.on_hold).toBe(false);
+    expect(r.body.sale.credit_utr).toBe('OUTUTR01');
+  });
+
+  it('COD stays on hold until delivered and UTR', async () => {
+    expect((await out({ pay_mode: 'cod', paid_method: 'cash' })).status).toBe(400);
+    const r = await out({ pay_mode: 'cod' });
+    expect(r.body.sale.on_hold).toBe(true);
+    expect(r.body.sale.party_mobile).toBe('9876543210');
+    expect((await owner.post(`/api/inventory/sales/${r.body.sale.id}/credit`, { amount: 1000, method: 'online', utr: 'CODOUT1', credit_date: istToday() })).status).toBe(409);
+    await s1.post(`/api/inventory/sales/${r.body.sale.id}/status`, { status: 'delivered' });
+    expect((await owner.get(`/api/inventory/sales/${r.body.sale.id}`)).body.sale.on_hold).toBe(true);
+    expect((await owner.post(`/api/inventory/sales/${r.body.sale.id}/credit`, { amount: 1000, method: 'online', utr: 'CODOUT1', credit_date: istToday() })).status).toBe(200);
+    expect((await owner.get(`/api/inventory/sales/${r.body.sale.id}`)).body.sale.on_hold).toBe(false);
+  });
+
+  it('a duplicate UTR rolls the whole stock out back', async () => {
+    const before = Number((await owner.get(`/api/inventory/products/${p.id}`)).body.product.stock_qty);
+    expect((await out({ paid_method: 'online', paid_utr: 'OUTUTR01' })).status).toBe(409);
+    expect(Number((await owner.get(`/api/inventory/products/${p.id}`)).body.product.stock_qty)).toBe(before);
+  });
+});

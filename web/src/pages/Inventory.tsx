@@ -45,7 +45,7 @@ export function Inventory() {
         <h1>Inventory</h1>
         <div className="btn-row">
           {manager && <button className="btn" onClick={() => setAddItem(true)}><Icon name="plus" size={20} /> Naya item</button>}
-          <button className="btn primary" onClick={() => setNewSale(true)}><Icon name="box" size={20} /> Maal becha</button>
+          <button className="btn primary" onClick={() => setNewSale(true)}><Icon name="box" size={20} /> Stock Out</button>
         </div>
       </div>
       {sum && (
@@ -126,6 +126,7 @@ function StockTab({ tick, onChange }: { tick: number; onChange: () => void }) {
   const [bulk, setBulk] = useState(false);
   const [open, setOpen] = useState<string | null>(null);
   const [stockIn, setStockIn] = useState<any>(null);
+  const [stockOut, setStockOut] = useState<any>(null);
   const done = () => { reload(); onChange(); };
   const setLow = (v: boolean) => setParams(v ? { tab: 'stock', low: '1' } : { tab: 'stock' });
 
@@ -167,7 +168,10 @@ function StockTab({ tick, onChange }: { tick: number; onChange: () => void }) {
                 </div>
                 <div className="right">
                   <div className="money">{money(p.stock_value)}</div>
-                  <button className="btn sm mt" style={{ marginTop: 6 }} onClick={(e) => { e.stopPropagation(); setStockIn(p); }}><Icon name="plus" size={16} /> Stock In</button>
+                  <div style={{ display: 'flex', gap: 6, marginTop: 6, justifyContent: 'flex-end' }}>
+                    <button className="btn sm" onClick={(e) => { e.stopPropagation(); setStockIn(p); }}>+ In</button>
+                    <button className="btn sm" disabled={num(p.stock_qty) <= 0} onClick={(e) => { e.stopPropagation(); setStockOut(p); }}>− Out</button>
+                  </div>
                 </div>
               </div>
             ))}
@@ -177,6 +181,7 @@ function StockTab({ tick, onChange }: { tick: number; onChange: () => void }) {
       {add && <ProductForm onClose={() => setAdd(false)} onDone={() => { setAdd(false); done(); }} />}
       {bulk && <BulkAdd onClose={() => setBulk(false)} onDone={() => { setBulk(false); done(); }} />}
       {stockIn && <StockIn p={stockIn} onClose={() => setStockIn(null)} onDone={() => { setStockIn(null); done(); }} />}
+      {stockOut && <SaleNew preset={stockOut} onClose={() => setStockOut(null)} onDone={() => { setStockOut(null); done(); }} />}
       {open && <ProductDetail id={open} onClose={() => setOpen(null)} onChange={done} />}
     </>
   );
@@ -276,7 +281,8 @@ function ProductDetail({ id, onClose, onChange }: { id: string; onClose: () => v
   const { data, error, loading, reload } = useLoad(() => api.get(`/inventory/products/${id}`), [id]);
   const [edit, setEdit] = useState(false);
   const [stockIn, setStockIn] = useState(false);
-  const done = () => { setEdit(false); setStockIn(false); reload(); onChange(); };
+  const [stockOut, setStockOut] = useState(false);
+  const done = () => { setEdit(false); setStockIn(false); setStockOut(false); reload(); onChange(); };
   const p = data?.product;
   const doAdjust = async () => {
     const qty = prompt('Kitna + ya − karna hai? (jaise -2 ya 5)');
@@ -299,6 +305,7 @@ function ProductDetail({ id, onClose, onChange }: { id: string; onClose: () => v
           </dl>
           <div className="btn-row mt">
             <button className="btn sm primary" onClick={() => setStockIn(true)}><Icon name="plus" size={16} /> Stock In</button>
+            <button className="btn sm primary" disabled={num(p.stock_qty) <= 0} onClick={() => setStockOut(true)}>− Stock Out</button>
             {manager && <button className="btn sm" onClick={() => setEdit(true)}>Badlein</button>}
             {user!.role === 'owner' && <button className="btn sm ghost" onClick={doAdjust}>Stock correction</button>}
           </div>
@@ -323,6 +330,7 @@ function ProductDetail({ id, onClose, onChange }: { id: string; onClose: () => v
           )}
           {edit && <ProductForm p={p} onClose={() => setEdit(false)} onDone={done} />}
           {stockIn && <StockIn p={p} onClose={() => setStockIn(false)} onDone={done} />}
+          {stockOut && <SaleNew preset={p} onClose={() => setStockOut(false)} onDone={done} />}
         </>
       )}
     </Modal>
@@ -386,13 +394,15 @@ function OrdersTab({ tick, onChange }: { tick: number; onChange: () => void }) {
 
 type Line = { product_id: string; qty: string; unit_price: string };
 
-function SaleNew({ onClose, onDone }: { onClose: () => void; onDone: () => void }) {
+function SaleNew({ onClose, onDone, preset }: { onClose: () => void; onDone: () => void; preset?: any }) {
   const toast = useToast();
   const { data } = useLoad(() => api.get('/inventory/products'), []);
   const products: any[] = data?.products ?? [];
   const byId = useMemo(() => Object.fromEntries(products.map((p) => [p.id, p])), [products]);
-  const [f, setF] = useState({ party_name: '', party_mobile: '', city: '', pay_mode: 'credit', courier: '', awb: '' });
-  const [lines, setLines] = useState<Line[]>([{ product_id: '', qty: '1', unit_price: '' }]);
+  const [f, setF] = useState({ party_name: '', party_mobile: '', city: '', courier: '', awb: '' });
+  const [pay, setPay] = useState<'cod' | 'cash' | 'online'>('cash');
+  const [utr, setUtr] = useState('');
+  const [lines, setLines] = useState<Line[]>([{ product_id: preset?.id ?? '', qty: '1', unit_price: preset ? String(num(preset.sale_rate) || '') : '' }]);
   const [more, setMore] = useState(false);
   const [busy, setBusy] = useState(false);
   const set = (k: string) => (e: any) => setF({ ...f, [k]: e.target.value });
@@ -405,15 +415,21 @@ function SaleNew({ onClose, onDone }: { onClose: () => void; onDone: () => void 
     if (!items.length) return toast('Item chuniye', 'err');
     setBusy(true);
     try {
-      const r = await api.post('/inventory/sales', { ...f, channel: f.pay_mode === 'cod' ? 'shiprocket' : 'other', items });
-      toast(`${r.sale.sale_no} · stock se kam · payment Hold mein`);
+      const body: any = { ...f, items, pay_mode: pay === 'cod' ? 'cod' : 'credit', channel: pay === 'cod' ? 'shiprocket' : 'other' };
+      if (pay === 'cash') body.paid_method = 'cash';
+      if (pay === 'online' && utr.trim()) { body.paid_method = 'online'; body.paid_utr = utr.trim(); }
+      const r = await api.post('/inventory/sales', body);
+      toast(r.sale.credited_at ? `${r.sale.sale_no} · stock se kam · payment ho gaya` : `${r.sale.sale_no} · stock se kam · payment Hold mein`);
       onDone();
     } catch (err: any) { toast(err.message, 'err'); } finally { setBusy(false); }
   };
   return (
-    <Modal title="Maal becha" onClose={onClose}>
+    <Modal title={preset ? `Stock Out · ${preset.name}` : 'Stock Out'} onClose={onClose}>
       <form onSubmit={submit}>
-        <Field label="Kisko becha" required><input className="input" value={f.party_name} onChange={set('party_name')} required minLength={2} placeholder="Naam" autoFocus /></Field>
+        <div className="form-grid" style={{ gridTemplateColumns: '1fr 1fr' }}>
+          <Field label="Kisko ja raha hai" required><input className="input" value={f.party_name} onChange={set('party_name')} required minLength={2} placeholder="Naam" autoFocus /></Field>
+          <Field label="Mobile number"><input className="input" inputMode="tel" value={f.party_mobile} onChange={set('party_mobile')} placeholder="98xxxxxxxx" /></Field>
+        </div>
         {lines.map((l, i) => {
           const p = byId[l.product_id];
           return (
@@ -424,7 +440,7 @@ function SaleNew({ onClose, onDone }: { onClose: () => void; onDone: () => void 
               </select>
               <div className="form-grid" style={{ gridTemplateColumns: '1fr 1fr', marginTop: 10 }}>
                 <Field label={`Kitne ${p?.unit ?? 'pc'}`}><input className="input" inputMode="decimal" value={l.qty} onChange={(e) => setLine(i, { qty: e.target.value })} /></Field>
-                <Field label="Kitne ka (₹ / pc)"><input className="input" inputMode="decimal" value={l.unit_price} onChange={(e) => setLine(i, { unit_price: e.target.value })} /></Field>
+                <Field label={`Kitne ka (₹ / ${p?.unit ?? 'pc'})`}><input className="input" inputMode="decimal" value={l.unit_price} onChange={(e) => setLine(i, { unit_price: e.target.value })} /></Field>
               </div>
               {p && num(l.qty) > num(p.stock_qty) && <div className="hint err">Stock mein sirf {qtyFmt(p.stock_qty)} {p.unit} hai</div>}
               {p && num(l.qty) <= num(p.stock_qty) && <div className="hint">Bechne ke baad stock: {num(p.stock_qty) - num(l.qty)} {p.unit}</div>}
@@ -433,22 +449,32 @@ function SaleNew({ onClose, onDone }: { onClose: () => void; onDone: () => void 
           );
         })}
         <button type="button" className="btn sm mb" onClick={() => setLines([...lines, { product_id: '', qty: '1', unit_price: '' }])}><Icon name="plus" size={16} /> Aur item</button>
-        <div className="alert info"><b>Total: {money(total)}</b><div className="small">Payment Hold mein rahega jab tak Cash ya UTR na daala jaye.</div></div>
+        <div className="mb" style={{ fontWeight: 700 }}>Payment</div>
+        <div className="chips mb">
+          <button type="button" className={`chip ${pay === 'cod' ? 'on' : ''}`} onClick={() => setPay('cod')}>📦 COD</button>
+          <button type="button" className={`chip ${pay === 'cash' ? 'on' : ''}`} onClick={() => setPay('cash')}>💵 Cash</button>
+          <button type="button" className={`chip ${pay === 'online' ? 'on' : ''}`} onClick={() => setPay('online')}>📲 Online</button>
+        </div>
+        {pay === 'online' && <Field label="UTR ID" hint={<span className="hint">Abhi nahi hai to khaali chhodiye – payment Hold mein rahega</span>}><input className="input" value={utr} onChange={(e) => setUtr(e.target.value)} /></Field>}
+        <div className={`alert ${pay === 'cash' || (pay === 'online' && utr.trim()) ? 'info' : 'warn'}`}>
+          <b>Total: {money(total)}</b>
+          <div className="small">
+            {pay === 'cod' ? '⏳ COD: Delivered aur UTR dono hone tak payment Hold mein rahega.'
+              : pay === 'cash' ? '✅ Cash mil gaya – payment poora.'
+              : utr.trim() ? '✅ UTR ke saath payment poora.' : '⏳ UTR daalne tak payment Hold mein rahega.'}
+          </div>
+        </div>
         <button type="button" className="btn sm ghost mb" onClick={() => setMore(!more)}>{more ? '▲ Kam details' : '▼ Aur details (zaroori nahi)'}</button>
         {more && (
           <>
             <div className="form-grid">
-              <Field label="Mobile"><input className="input" inputMode="tel" value={f.party_mobile} onChange={set('party_mobile')} /></Field>
               <Field label="Shehar"><input className="input" value={f.city} onChange={set('city')} /></Field>
               <Field label="Courier"><input className="input" value={f.courier} onChange={set('courier')} /></Field>
               <Field label="AWB / tracking no."><input className="input" value={f.awb} onChange={set('awb')} /></Field>
             </div>
-            <label className="chip mb" style={{ display: 'inline-flex', gap: 8, cursor: 'pointer' }}>
-              <input type="checkbox" checked={f.pay_mode === 'cod'} onChange={(e) => setF({ ...f, pay_mode: e.target.checked ? 'cod' : 'credit' })} /> Shiprocket COD (paisa UTR se hi aayega)
-            </label>
           </>
         )}
-        <button className="btn primary block" disabled={busy}>{busy ? 'Saving…' : 'Save · stock se kam karo'}</button>
+        <button className="btn primary block" disabled={busy}>{busy ? 'Saving…' : 'Stock Out · stock se kam karo'}</button>
       </form>
     </Modal>
   );
