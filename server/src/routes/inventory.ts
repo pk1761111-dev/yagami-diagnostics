@@ -102,8 +102,11 @@ inventoryRouter.get('/summary', requireAuth(), async (_req, res) => {
             COALESCE(SUM(total - credit_amount) FILTER (WHERE credited_at IS NOT NULL AND credit_amount < total),0)::numeric(14,2) AS short_credit
        FROM sales`,
   )).rows[0];
+  const units = (await q(
+    `SELECT unit, SUM(stock_qty)::numeric(14,3) AS qty, count(*)::int AS items FROM products WHERE active GROUP BY unit ORDER BY SUM(stock_qty) DESC`,
+  )).rows;
   const watch = await tx((c) => stockWatchSummary(c));
-  res.json({ stock, hold, month, lateDays: LATE_PAYMENT_DAYS, watch: { ...watch, checkDays: STOCK_CHECK_DAYS } });
+  res.json({ stock: { ...stock, units }, hold, month, lateDays: LATE_PAYMENT_DAYS, watch: { ...watch, checkDays: STOCK_CHECK_DAYS } });
 });
 
 // ---------------------------------------------------------------- products

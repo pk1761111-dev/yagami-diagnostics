@@ -26,6 +26,9 @@ export function Inventory() {
   const [tick, setTick] = useState(0);
   const refresh = () => { reloadSum(); setTick((t) => t + 1); };
   const [newSale, setNewSale] = useState(false);
+  const [addItem, setAddItem] = useState(false);
+  const { user } = useSession();
+  const manager = user!.role === 'owner' || user!.role === 'staff3';
   useEffect(() => {
     const h = () => refresh();
     window.addEventListener('yg:notification', h);
@@ -38,8 +41,28 @@ export function Inventory() {
     <div className="page">
       <div className="page-head">
         <h1>Inventory</h1>
-        <button className="btn primary" onClick={() => setNewSale(true)}><Icon name="box" size={20} /> Maal bhejo</button>
+        <div className="btn-row">
+          {manager && <button className="btn" onClick={() => setAddItem(true)}><Icon name="plus" size={20} /> Naya item</button>}
+          <button className="btn primary" onClick={() => setNewSale(true)}><Icon name="box" size={20} /> Maal bhejo</button>
+        </div>
       </div>
+      {sum && (
+        <div className="card mb" style={{ borderLeft: '4px solid var(--yellow)', cursor: 'pointer' }} onClick={() => setTab('stock')}>
+          <div className="muted small" style={{ fontWeight: 700, letterSpacing: '.04em' }}>ABHI GODOWN MEIN STOCK</div>
+          <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap', marginTop: 4 }}>
+            <div style={{ fontSize: 30, fontWeight: 800, color: 'var(--yellow)' }}>{money(sum.stock.stock_value)}</div>
+            <div style={{ fontSize: 18, fontWeight: 700 }}>
+              {(sum.stock.units ?? []).length ? sum.stock.units.map((u: any) => `${qtyFmt(u.qty)} ${u.unit}`).join(' · ') : '0 pc'}
+            </div>
+          </div>
+          <div className="muted small" style={{ marginTop: 4 }}>
+            {sum.stock.items} items{num(sum.stock.cost_value) ? ` · kharid value ${money(sum.stock.cost_value)}` : ''}{sum.stock.low_items ? ` · 🔴 ${sum.stock.low_items} low` : ''}
+          </div>
+          {manager && sum.stock.items === 0 && (
+            <button className="btn primary block mt" onClick={(e) => { e.stopPropagation(); setAddItem(true); }}><Icon name="plus" size={20} /> Pehla item jodiye</button>
+          )}
+        </div>
+      )}
       {sum?.watch?.missing_n > 0 && (
         <button className="alert err" style={{ display: 'block', width: '100%', textAlign: 'left', cursor: 'pointer' }} onClick={() => setTab('check')}>
           ⚠️ Missing maal: {sum.watch.missing_n} item · {money(sum.watch.missing_amt)} — dekhne ke liye dabaiye
@@ -52,7 +75,6 @@ export function Inventory() {
       )}
       {sum && (
         <div className="grid stats mb">
-          <Stat label="Stock ki value" value={money(sum.stock.stock_value)} sub={`${sum.stock.items} items${num(sum.stock.cost_value) ? ` · kharid ${money(sum.stock.cost_value)}` : ''}`} tone="yellow" />
           <Stat label="Hold mein (paisa nahi aaya)" value={money(sum.hold.amount)} sub={`${sum.hold.count} orders · COD ${money(sum.hold.cod)}`} tone="orange" to="/inventory?tab=orders&status=hold" />
           <Stat label={`Late payment (${sum.lateDays}+ din)`} value={money(sum.hold.late_amount)} sub={`${sum.hold.late_count} delivered, credit nahi`} tone={sum.hold.late_count ? 'red' : ''} to="/inventory?tab=orders&status=late" />
           <Stat label="Low stock" value={sum.stock.low_items} sub={`${sum.stock.out_of_stock} khatam`} tone={sum.stock.low_items ? 'red' : 'green'} to="/inventory?tab=stock&low=1" />
@@ -66,6 +88,7 @@ export function Inventory() {
         <button className={tab === 'check' ? 'on' : ''} onClick={() => setTab('check')}>Ginti{sum?.watch?.missing_n ? ` · ⚠️${sum.watch.missing_n}` : ''}</button>
       </div>
       {tab === 'stock' ? <StockTab tick={tick} onChange={refresh} /> : tab === 'orders' ? <OrdersTab tick={tick} onChange={refresh} /> : <CountTab tick={tick} onChange={refresh} />}
+      {addItem && <ProductForm onClose={() => setAddItem(false)} onDone={() => { setAddItem(false); setTab('stock'); refresh(); }} />}
       {newSale && <SaleNew onClose={() => setNewSale(false)} onDone={() => { setNewSale(false); setTab('orders', { status: 'hold' }); refresh(); }} />}
     </div>
   );
