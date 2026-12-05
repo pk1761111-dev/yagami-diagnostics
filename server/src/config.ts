@@ -10,6 +10,8 @@ const isProd = process.env.NODE_ENV === 'production';
 export const config = {
   isProd,
   isTest: process.env.NODE_ENV === 'test',
+  /** CRM screens (customers, leads, daily sales report). Off: the app is Stock & Payment only. */
+  crmEnabled: process.env.CRM_ENABLED ? process.env.CRM_ENABLED === 'true' : process.env.NODE_ENV === 'test',
   port: Number(process.env.PORT ?? 8080),
   databaseUrl: req('DATABASE_URL', isProd ? undefined : 'postgres://yagami:yagami@localhost:5432/yagami_crm'),
   demoMode: process.env.DEMO_MODE === 'true',

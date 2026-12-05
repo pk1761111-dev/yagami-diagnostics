@@ -18,7 +18,7 @@ export async function generateReport(date: string, trigger: 'scheduler' | 'catch
        RETURNING id, report_date, generated_at, trigger`,
       [date, JSON.stringify(data), trigger],
     );
-    if (trigger !== 'manual') {
+    if (trigger !== 'manual' && config.crmEnabled) {
       const s = data;
       await notify(c, await ownerIds(c), {
         kind: 'daily_report',

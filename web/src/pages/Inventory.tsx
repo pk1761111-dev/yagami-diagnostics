@@ -62,7 +62,7 @@ export function Inventory() {
       )}
       <div className="tabs">
         <button className={tab === 'stock' ? 'on' : ''} onClick={() => setTab('stock')}>Stock</button>
-        <button className={tab === 'orders' ? 'on' : ''} onClick={() => setTab('orders', { status: 'hold' })}>Orders · Hold</button>
+        <button className={tab === 'orders' ? 'on' : ''} onClick={() => setTab('orders', { status: 'hold' })}>Payment · Hold</button>
         <button className={tab === 'check' ? 'on' : ''} onClick={() => setTab('check')}>Ginti{sum?.watch?.missing_n ? ` · ⚠️${sum.watch.missing_n}` : ''}</button>
       </div>
       {tab === 'stock' ? <StockTab tick={tick} onChange={refresh} /> : tab === 'orders' ? <OrdersTab tick={tick} onChange={refresh} /> : <CountTab tick={tick} onChange={refresh} />}

@@ -1,32 +1,23 @@
 import { useState } from 'react';
-import { NavLink, Navigate, Route, Routes, useNavigate } from 'react-router-dom';
+import { NavLink, Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 import { useSession, type Role } from './session';
 import { Icon, Loading } from './ui';
 import { Login, ChangePassword } from './pages/Login';
-import { Dashboard } from './pages/Dashboard';
-import { Customers } from './pages/Customers';
-import { CustomerNew } from './pages/CustomerNew';
-import { CustomerDetail } from './pages/CustomerDetail';
-import { Queue } from './pages/Queue';
-import { Payments } from './pages/Payments';
-import { Reports, ReportView } from './pages/Reports';
 import { Notifications } from './pages/Notifications';
 import { Team } from './pages/Team';
 import { Audit } from './pages/Audit';
 import { Inventory } from './pages/Inventory';
 
-type NavItem = { to: string; label: string; icon: string; roles: Role[]; mobile?: boolean; fab?: boolean };
+// The app is now Stock & Payment only. The CRM screens (customers, leads, follow-ups) are
+// switched off here; their code and data stay in the project and can be switched back on.
+type NavItem = { to: string; tab: string; label: string; icon: string; adminOnly?: boolean };
 const NAV: NavItem[] = [
-  { to: '/', label: 'Home', icon: 'home', roles: ['owner', 'staff1', 'staff2', 'staff3'], mobile: true },
-  { to: '/queue', label: 'Priority', icon: 'flag', roles: ['owner', 'staff3'], mobile: true },
-  { to: '/inventory', label: 'Stock', icon: 'box', roles: ['owner', 'staff1', 'staff2', 'staff3'], mobile: true },
-  { to: '/customers', label: 'Customers', icon: 'users', roles: ['owner', 'staff1', 'staff2', 'staff3'], mobile: true },
-  { to: '/customers/new', label: 'New enquiry', icon: 'plus', roles: ['owner', 'staff1', 'staff2', 'staff3'], mobile: true, fab: true },
-  { to: '/payments', label: 'Payments', icon: 'rupee', roles: ['owner', 'staff3'], mobile: true },
-  { to: '/reports', label: 'Reports', icon: 'chart', roles: ['owner'] },
-  { to: '/team', label: 'Team', icon: 'team', roles: ['owner'] },
-  { to: '/audit', label: 'Audit log', icon: 'shield', roles: ['owner'] },
-  { to: '/notifications', label: 'Alerts', icon: 'bell', roles: ['owner', 'staff1', 'staff2', 'staff3'] },
+  { to: '/inventory', tab: 'stock', label: 'Stock', icon: 'box' },
+  { to: '/inventory?tab=orders&status=hold', tab: 'orders', label: 'Payment', icon: 'rupee' },
+  { to: '/inventory?tab=check', tab: 'check', label: 'Ginti', icon: 'flag' },
+  { to: '/notifications', tab: '', label: 'Alerts', icon: 'bell' },
+  { to: '/team', tab: '', label: 'Team', icon: 'team', adminOnly: true },
+  { to: '/audit', tab: '', label: 'Audit log', icon: 'shield', adminOnly: true },
 ];
 
 export function App() {
@@ -47,14 +38,16 @@ function Shell() {
   const nav = useNavigate();
   // Manager works as Owner, but Team and Audit log stay with the real Owner.
   const admin = user!.realRole !== 'stock';
-  const items = NAV.filter((n) => n.roles.includes(user!.role) && (admin || !['/team', '/audit'].includes(n.to)));
-  const mobileItems = items.filter((n) => n.mobile);
-  if (user!.role === 'staff1' || user!.role === 'staff2') mobileItems.push({ to: '/customers?followup=today', label: 'Follow-ups', icon: 'phone', roles: [] });
   const owner = user!.role === 'owner';
+  const items = NAV.filter((n) => !n.adminOnly || (owner && admin));
+  const mobileItems = NAV.slice(0, 4);
+  const loc = useLocation();
+  const curTab = loc.pathname === '/inventory' ? (new URLSearchParams(loc.search).get('tab') || 'stock') : '';
+  const isOn = (n: NavItem) => (n.tab ? curTab === n.tab : loc.pathname === n.to);
   const brand = (
     <div className="brand">
       <img src="/icons/icon-192.png" alt="" />
-      <div>YAGAMI <b>AI</b><small>Sales &amp; Payment Control</small></div>
+      <div>YAGAMI <b>AI</b><small>Stock &amp; Payment Control</small></div>
     </div>
   );
   return (
@@ -62,7 +55,7 @@ function Shell() {
       <aside className="side">
         {brand}
         {items.map((n) => (
-          <NavLink key={n.to} to={n.to} end={n.to === '/' || n.to === '/customers'}>
+          <NavLink key={n.to} to={n.to} className={() => (isOn(n) ? 'active' : '')}>
             <span className="ic"><Icon name={n.icon} size={19} /></span>{n.label}
             {n.to === '/notifications' && unread > 0 && <span className="badge red" style={{ marginLeft: 'auto' }}>{unread}</span>}
           </NavLink>
@@ -90,27 +83,20 @@ function Shell() {
           <MoreMenu owner={owner} admin={admin} />
         </header>
         <Routes>
-          <Route path="/" element={<Dashboard />} />
-          <Route path="/customers" element={<Customers />} />
-          <Route path="/customers/new" element={<CustomerNew />} />
-          <Route path="/customers/:id" element={<CustomerDetail />} />
           <Route path="/inventory" element={<Inventory />} />
           <Route path="/notifications" element={<Notifications />} />
           <Route path="/password" element={<ChangePassword />} />
-          {(owner || user!.role === 'staff3') && <Route path="/queue" element={<Queue />} />}
-          {(owner || user!.role === 'staff3') && <Route path="/payments" element={<Payments />} />}
-          {owner && <Route path="/reports" element={<Reports />} />}
-          {owner && <Route path="/reports/:date" element={<ReportView />} />}
           {owner && admin && <Route path="/team" element={<Team />} />}
           {owner && admin && <Route path="/audit" element={<Audit />} />}
-          <Route path="*" element={<Navigate to="/" replace />} />
+          <Route path="*" element={<Navigate to="/inventory" replace />} />
         </Routes>
       </div>
       <nav className="bottomnav">
-        {mobileItems.slice(0, 6).map((n) => (
-          <NavLink key={n.to} to={n.to} end className={n.fab ? 'fab' : ''}>
-            <span className="ic"><Icon name={n.icon} size={n.fab ? 24 : 22} /></span>
-            {n.fab ? 'New' : n.label}
+        {mobileItems.map((n) => (
+          <NavLink key={n.to} to={n.to} className={() => (isOn(n) ? 'active' : '')} style={{ position: 'relative' }}>
+            <span className="ic"><Icon name={n.icon} size={22} /></span>
+            {n.label}
+            {n.to === '/notifications' && unread > 0 && <span className="dot" style={{ position: 'absolute', top: 4, marginLeft: 18 }}>{unread > 99 ? '99+' : unread}</span>}
           </NavLink>
         ))}
       </nav>
@@ -129,7 +115,6 @@ function MoreMenu({ owner, admin }: { owner: boolean; admin: boolean }) {
       {open && (
         <div className="card" style={{ position: 'absolute', right: 0, top: 52, width: 230, padding: 8, zIndex: 40, boxShadow: '0 12px 40px rgba(0,0,0,.5)' }} onMouseLeave={() => setOpen(false)}>
           <div style={{ padding: '8px 10px 10px' }}><b>{user!.name}</b><div className="muted small">{user!.roleLabel}</div></div>
-          {owner && <button className="btn ghost block sm" style={{ justifyContent: 'flex-start' }} onClick={() => go('/reports')}><Icon name="chart" size={18} /> Daily reports</button>}
           {owner && admin && <button className="btn ghost block sm" style={{ justifyContent: 'flex-start', marginTop: 4 }} onClick={() => go('/team')}><Icon name="team" size={18} /> Team</button>}
           {owner && admin && <button className="btn ghost block sm" style={{ justifyContent: 'flex-start', marginTop: 4 }} onClick={() => go('/audit')}><Icon name="shield" size={18} /> Audit log</button>}
           <button className="btn ghost block sm" style={{ justifyContent: 'flex-start', marginTop: 4 }} onClick={() => go('/password')}><Icon name="shield" size={18} /> Change password</button>
