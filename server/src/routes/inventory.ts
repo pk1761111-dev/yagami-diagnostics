@@ -502,6 +502,47 @@ inventoryRouter.get('/parties', requireAuth(), async (req, res) => {
   res.json({ parties });
 });
 
+// ---------------------------------------------------------------- Excel (CSV) downloads
+const csvCell = (v: unknown) => {
+  const t = v == null ? '' : v instanceof Date ? v.toISOString() : String(v);
+  return /[",\n\r]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t;
+};
+function sendCsv(res: import('express').Response, name: string, header: string[], rows: unknown[][]) {
+  // BOM so Excel shows ₹ and Hindi correctly.
+  const body = '\uFEFF' + [header, ...rows].map((r) => r.map(csvCell).join(',')).join('\r\n');
+  res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+  res.setHeader('Content-Disposition', `attachment; filename="${name}"`);
+  res.send(body);
+}
+
+inventoryRouter.get('/export/stock.csv', requireAuth(...MANAGERS), async (_req, res) => {
+  const r = await q(`SELECT sku, name, unit, stock_qty, sale_rate, (stock_qty*sale_rate)::numeric(14,2) AS amount, min_stock, location, vehicle_model
+                       FROM products WHERE active ORDER BY lower(name)`);
+  const rows = r.rows.map((x) => [x.sku, x.name, x.unit, Number(x.stock_qty), Number(x.sale_rate), Number(x.amount), Number(x.min_stock), x.location, x.vehicle_model]);
+  const total = r.rows.reduce((a, x) => a + Number(x.amount), 0);
+  rows.push(['', 'TOTAL', '', r.rows.reduce((a, x) => a + Number(x.stock_qty), 0), '', Number(total.toFixed(2)), '', '', '']);
+  sendCsv(res, `YAGAMI-stock-${(await one(`SELECT ist_today()::text AS d`))!.d}.csv`, ['Code', 'Item', 'Unit', 'Pc', 'Rate', 'Amount', 'Minimum', 'Rack', 'Model'], rows);
+});
+
+inventoryRouter.get('/export/sales.csv', requireAuth(...MANAGERS), async (req, res) => {
+  const { month } = z.object({ month: z.string().regex(/^\d{4}-\d{2}$/).optional() }).parse(req.query);
+  const p: unknown[] = [];
+  let where = '';
+  if (month) { p.push(month); where = `WHERE ist_date(s.created_at) >= to_date($1,'YYYY-MM') AND ist_date(s.created_at) < (to_date($1,'YYYY-MM') + interval '1 month')`; }
+  const r = await q(
+    `SELECT s.sale_no, to_char(ist_date(s.created_at),'DD-MM-YYYY') AS date, s.party_name, s.party_mobile, s.city,
+            p.name AS item, si.qty, si.unit_price, si.line_total, s.pay_mode, s.status,
+            CASE WHEN s.credited_at IS NOT NULL THEN 'Aaya' WHEN s.status IN ('rto','cancelled') THEN '-' ELSE 'Hold' END AS payment,
+            s.credit_method, s.credit_utr, to_char(s.credit_date,'DD-MM-YYYY') AS paid_on
+       FROM sales s JOIN sale_items si ON si.sale_id=s.id JOIN products p ON p.id=si.product_id
+       ${where} ORDER BY s.created_at, si.id`,
+    p,
+  );
+  const rows = r.rows.map((x) => [x.sale_no, x.date, x.party_name, x.party_mobile, x.city, x.item, Number(x.qty), Number(x.unit_price), Number(x.line_total),
+    x.pay_mode === 'cod' ? 'COD' : x.credit_method === 'cash' ? 'Cash' : x.credit_method === 'online' ? 'Online' : '', x.status, x.payment, x.credit_utr, x.paid_on]);
+  sendCsv(res, `YAGAMI-bikri-${month ?? 'sab'}.csv`, ['Order', 'Date', 'Naam', 'Mobile', 'Area', 'Item', 'Pc', 'Rate', 'Amount', 'Payment type', 'Status', 'Payment', 'UTR', 'Paisa kab aaya'], rows);
+});
+
 // ---------------------------------------------------------------- weekly stock count
 /** A physical count is due if none was submitted in this many days. */
 export const STOCK_CHECK_DAYS = 7;

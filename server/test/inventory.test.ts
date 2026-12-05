@@ -422,3 +422,19 @@ describe('sales register and customers by area', () => {
     expect((await s1.get('/api/inventory/parties?q=9000000002')).body.parties).toHaveLength(1);
   });
 });
+
+describe('Excel downloads and backup', () => {
+  it('stock and sales CSV, full backup includes inventory', async () => {
+    const st = await owner.get('/api/inventory/export/stock.csv');
+    expect(st.status).toBe(200);
+    expect(st.text).toContain('TOTAL');
+    const sa = await owner.get('/api/inventory/export/sales.csv');
+    expect(sa.text.split('\n')[0]).toContain('Naam');
+    expect(sa.text).toContain('Suresh');
+    expect((await s1.get('/api/inventory/export/stock.csv')).status).toBe(403);
+    const b = await owner.get('/api/backup/export').buffer(true).parse((res: any, cb: any) => { const c: any[] = []; res.on('data', (d: any) => c.push(d)); res.on('end', () => cb(null, Buffer.concat(c))); });
+    const data = JSON.parse((await import('node:zlib')).gunzipSync(b.body).toString());
+    expect(Array.isArray(data.products)).toBe(true);
+    expect(data.sales.length).toBeGreaterThan(0);
+  });
+});

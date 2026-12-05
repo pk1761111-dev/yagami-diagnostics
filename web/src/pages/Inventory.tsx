@@ -874,6 +874,7 @@ function SalesTab({ tick, onChange }: { tick: number; onChange: () => void }) {
               <div style={{ fontSize: 24, fontWeight: 800, color: 'var(--yellow)' }}>{money(data.totals.amount)}</div>
             </div>
             <div className="muted small mt">✅ Aaya {money(data.totals.received)} · ⏳ Hold {money(data.totals.on_hold)}</div>
+            <a className="btn sm mt" href={`/api/inventory/export/sales.csv?month=${month}`}><Icon name="download" size={16} /> Is mahine ki Excel</a>
           </div>
           <div className="searchbar">
             <span className="ic"><Icon name="search" size={18} /></span>

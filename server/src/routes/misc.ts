@@ -194,8 +194,15 @@ backupRouter.get('/export', requireAuth('owner'), async (req, res) => {
     files: `SELECT id, original_name, mime, size_bytes, sha256, uploaded_by, created_at FROM files`,
     audit_log: `SELECT * FROM audit_log`,
     daily_reports: `SELECT * FROM daily_reports`,
+    products: `SELECT * FROM products`,
+    sales: `SELECT * FROM sales`,
+    sale_items: `SELECT * FROM sale_items`,
+    stock_movements: `SELECT * FROM stock_movements`,
+    stock_checks: `SELECT * FROM stock_checks`,
+    stock_check_lines: `SELECT * FROM stock_check_lines`,
+    stock_discrepancies: `SELECT * FROM stock_discrepancies`,
   };
-  const out: Record<string, unknown> = { exported_at: new Date().toISOString(), app: 'YAGAMI AI – Sales & Payment Control' };
+  const out: Record<string, unknown> = { exported_at: new Date().toISOString(), app: 'YAGAMI AI – Stock & Payment Control' };
   for (const [k, sql] of Object.entries(tables)) out[k] = (await q(sql)).rows;
   await q(`INSERT INTO audit_log(actor_id, action, entity_type, ip) VALUES ($1,'backup.export','system',$2)`, [req.user!.id, req.ip]);
   res.setHeader('Content-Type', 'application/gzip');
