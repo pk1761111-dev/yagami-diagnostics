@@ -24,9 +24,11 @@ export function Inventory() {
   const tab = ['orders', 'check'].includes(params.get('tab') ?? '') ? params.get('tab')! : 'stock';
   const { data: sum, reload: reloadSum } = useLoad(() => api.get('/inventory/summary'), []);
   const [tick, setTick] = useState(0);
-  const refresh = () => { reloadSum(); setTick((t) => t + 1); };
+  const { data: godownItems, reload: reloadItems } = useLoad(() => api.get('/inventory/products'), []);
+  const refresh = () => { reloadSum(); reloadItems(); setTick((t) => t + 1); };
   const [newSale, setNewSale] = useState(false);
   const [addItem, setAddItem] = useState(false);
+  const [openItem, setOpenItem] = useState<string | null>(null);
   const { user } = useSession();
   const manager = user!.role === 'owner' || user!.role === 'staff3';
   useEffect(() => {
@@ -47,19 +49,34 @@ export function Inventory() {
         </div>
       </div>
       {sum && (
-        <div className="card mb" style={{ borderLeft: '4px solid var(--yellow)', cursor: 'pointer' }} onClick={() => setTab('stock')}>
-          <div className="muted small" style={{ fontWeight: 700, letterSpacing: '.04em' }}>ABHI GODOWN MEIN STOCK</div>
-          <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap', marginTop: 4 }}>
-            <div style={{ fontSize: 30, fontWeight: 800, color: 'var(--yellow)' }}>{money(sum.stock.stock_value)}</div>
-            <div style={{ fontSize: 18, fontWeight: 700 }}>
-              {(sum.stock.units ?? []).length ? sum.stock.units.map((u: any) => `${qtyFmt(u.qty)} ${u.unit}`).join(' · ') : '0 pc'}
+        <div className="card mb" style={{ borderLeft: '4px solid var(--yellow)' }}>
+          <div className="muted small" style={{ fontWeight: 700, letterSpacing: '.04em', marginBottom: 8 }}>ABHI GODOWN MEIN STOCK</div>
+          {(godownItems?.products ?? []).length === 0 ? (
+            <div className="muted">Abhi koi item nahi.</div>
+          ) : (
+            <table className="tbl" style={{ width: '100%' }}>
+              <thead><tr><th>Item</th><th className="num">Pc</th><th className="num">Rate</th><th className="num">Amount</th></tr></thead>
+              <tbody>
+                {[...godownItems.products].sort((a: any, b: any) => a.name.localeCompare(b.name)).map((x: any) => (
+                  <tr key={x.id} style={{ cursor: 'pointer' }} onClick={() => setOpenItem(x.id)}>
+                    <td style={{ fontWeight: 600 }}>{x.name}{x.is_low && <span style={{ color: 'var(--red)' }}> ●</span>}</td>
+                    <td className="num">{qtyFmt(x.stock_qty)}{x.unit !== 'pc' ? ` ${x.unit}` : ''}</td>
+                    <td className="num">{num(x.sale_rate) ? money(x.sale_rate) : <span className="muted">—</span>}</td>
+                    <td className="num">{money(x.stock_value)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', borderTop: '2px solid var(--yellow)', marginTop: 10, paddingTop: 10, gap: 12, flexWrap: 'wrap' }}>
+            <div>
+              <div style={{ fontWeight: 800, fontSize: 16 }}>TOTAL</div>
+              <div className="muted small">{(sum.stock.units ?? []).length ? sum.stock.units.map((u: any) => `${qtyFmt(u.qty)} ${u.unit}`).join(' · ') : '0 pc'} · {sum.stock.items} items</div>
             </div>
-          </div>
-          <div className="muted small" style={{ marginTop: 4 }}>
-            {sum.stock.items} items{num(sum.stock.cost_value) ? ` · kharid value ${money(sum.stock.cost_value)}` : ''}{sum.stock.low_items ? ` · 🔴 ${sum.stock.low_items} low` : ''}
+            <div style={{ fontSize: 28, fontWeight: 800, color: 'var(--yellow)' }}>{money(sum.stock.stock_value)}</div>
           </div>
           {manager && sum.stock.items === 0 && (
-            <button className="btn primary block mt" onClick={(e) => { e.stopPropagation(); setAddItem(true); }}><Icon name="plus" size={20} /> Pehla item jodiye</button>
+            <button className="btn primary block mt" onClick={() => setAddItem(true)}><Icon name="plus" size={20} /> Pehla item jodiye</button>
           )}
         </div>
       )}
@@ -88,6 +105,7 @@ export function Inventory() {
         <button className={tab === 'check' ? 'on' : ''} onClick={() => setTab('check')}>Ginti{sum?.watch?.missing_n ? ` · ⚠️${sum.watch.missing_n}` : ''}</button>
       </div>
       {tab === 'stock' ? <StockTab tick={tick} onChange={refresh} /> : tab === 'orders' ? <OrdersTab tick={tick} onChange={refresh} /> : <CountTab tick={tick} onChange={refresh} />}
+      {openItem && <ProductDetail id={openItem} onClose={() => setOpenItem(null)} onChange={refresh} />}
       {addItem && <ProductForm onClose={() => setAddItem(false)} onDone={() => { setAddItem(false); setTab('stock'); refresh(); }} />}
       {newSale && <SaleNew onClose={() => setNewSale(false)} onDone={() => { setNewSale(false); setTab('orders', { status: 'hold' }); refresh(); }} />}
     </div>
