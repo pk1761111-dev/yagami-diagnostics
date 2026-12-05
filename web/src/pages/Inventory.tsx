@@ -82,6 +82,7 @@ function StockTab({ tick, onChange }: { tick: number; onChange: () => void }) {
   const qs = new URLSearchParams({ ...(kind && { kind }), ...(low && { low: '1' }), ...(search.trim() && { q: search.trim() }) });
   const { data, error, loading, reload } = useLoad(() => api.get(`/inventory/products?${qs}`), [qs.toString(), tick]);
   const [add, setAdd] = useState(false);
+  const [bulk, setBulk] = useState(false);
   const [open, setOpen] = useState<string | null>(null);
   const [stockIn, setStockIn] = useState<any>(null);
   const done = () => { reload(); onChange(); };
@@ -99,11 +100,12 @@ function StockTab({ tick, onChange }: { tick: number; onChange: () => void }) {
         <button className={`chip ${kind === 'raw' ? 'on' : ''}`} onClick={() => setKind(kind === 'raw' ? '' : 'raw')}>Raw material</button>
         <button className={`chip ${low ? 'on' : ''}`} onClick={() => setLow(!low)}>🔴 Low stock</button>
         {manager && <button className="chip" onClick={() => setAdd(true)}><Icon name="plus" size={16} /> Naya item</button>}
+        {manager && <button className="chip" onClick={() => setBulk(true)}>📋 Excel se jodo</button>}
       </div>
       {error && <ErrorBox msg={error} />}
       <div className="card" style={{ padding: '4px 14px' }}>
         {loading && !data ? <Loading /> : data.products.length === 0 ? (
-          <Empty>{manager ? 'Koi item nahi. "Naya item" dabakar pehla item jodiye.' : 'Koi item nahi.'}</Empty>
+          <Empty>{manager ? 'Koi item nahi. "Naya item" ya "📋 Excel se jodo" se items jodiye.' : 'Koi item nahi.'}</Empty>
         ) : (
           <div className="list">
             {data.products.map((p: any) => (
@@ -129,6 +131,7 @@ function StockTab({ tick, onChange }: { tick: number; onChange: () => void }) {
         )}
       </div>
       {add && <ProductForm onClose={() => setAdd(false)} onDone={() => { setAdd(false); done(); }} />}
+      {bulk && <BulkAdd onClose={() => setBulk(false)} onDone={() => { setBulk(false); done(); }} />}
       {stockIn && <StockIn p={stockIn} onClose={() => setStockIn(null)} onDone={() => { setStockIn(null); done(); }} />}
       {open && <ProductDetail id={open} onClose={() => setOpen(null)} onChange={done} />}
     </>
@@ -664,6 +667,83 @@ function CountSheet({ onClose, onDone }: { onClose: () => void; onDone: () => vo
           <button className="btn primary block" disabled={busy} onClick={submit}>{busy ? 'Saving…' : 'Ginti jama karo'}</button>
         </>
       )}
+    </Modal>
+  );
+}
+
+// ---------------------------------------------------------------- bulk add (paste from Excel)
+type BulkRow = { name: string; opening_qty: string; sale_rate: string; unit: string; min_stock: string; vehicle_model: string; error?: string };
+const UNITS = ['pc', 'meter', 'kg', 'set', 'box', 'roll'];
+const cleanNum = (v: string) => (v ?? '').replace(/[₹,\s]/g, '').replace(/(pcs?|mtr|meter|m|kg)$/i, '');
+
+/** Columns: Naam | Stock | Rate | Unit | Minimum | Model. Tab (Excel), comma or "–" separated. */
+function parseRows(text: string): BulkRow[] {
+  return text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean).map((line) => {
+    const cols = (line.includes('\t') ? line.split('\t') : line.includes(',') ? line.split(',') : line.split(/\s+[–-]\s+/)).map((c) => c.trim());
+    const [name = '', qty = '', rate = '', unitRaw = '', min = '', model = ''] = cols;
+    const unitGuess = unitRaw || (/\b(meter|mtr)\b/i.test(qty) ? 'meter' : /\bkg\b/i.test(qty) ? 'kg' : 'pc');
+    const row: BulkRow = { name, opening_qty: cleanNum(qty), sale_rate: cleanNum(rate), unit: UNITS.includes(unitGuess.toLowerCase()) ? unitGuess.toLowerCase() : 'pc', min_stock: cleanNum(min), vehicle_model: model };
+    if (name.length < 2) row.error = 'Naam chahiye';
+    else if (!/^\d+(\.\d{1,3})?$/.test(row.opening_qty || '0')) row.error = 'Stock number nahi hai';
+    else if (!/^\d+(\.\d{1,2})?$/.test(row.sale_rate)) row.error = 'Rate number nahi hai';
+    else if (row.min_stock && !/^\d+(\.\d{1,3})?$/.test(row.min_stock)) row.error = 'Minimum number nahi hai';
+    return row;
+  }).filter((r, i) => !(i === 0 && r.error && /naam|name|item/i.test(r.name))); // drop a header row
+}
+
+function BulkAdd({ onClose, onDone }: { onClose: () => void; onDone: () => void }) {
+  const toast = useToast();
+  const [text, setText] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [result, setResult] = useState<{ created: string[]; skipped: string[] } | null>(null);
+  const rows = useMemo(() => parseRows(text), [text]);
+  const good = rows.filter((r) => !r.error);
+  const bad = rows.filter((r) => r.error);
+  const total = good.reduce((a, r) => a + num(r.opening_qty) * num(r.sale_rate), 0);
+  const template = 'data:text/csv;charset=utf-8,' + encodeURIComponent('Naam,Stock,Rate,Unit,Minimum,Model\nSplendor Plus Harness,25,500,pc,5,Hero Splendor+\n1.5mm Red Wire,500,6.5,meter,100,\n');
+  const submit = async () => {
+    setBusy(true);
+    try {
+      const items = good.map((r) => ({ name: r.name, sale_rate: r.sale_rate, unit: r.unit, kind: ['meter', 'kg', 'roll'].includes(r.unit) ? 'raw' : 'finished', min_stock: r.min_stock || '0', vehicle_model: r.vehicle_model || null, ...(num(r.opening_qty) > 0 && { opening_qty: r.opening_qty }) }));
+      setResult(await api.post('/inventory/products/bulk', { items }));
+    } catch (e: any) { toast(e.message, 'err'); } finally { setBusy(false); }
+  };
+  if (result) return (
+    <Modal title="Items jud gaye" onClose={onDone}>
+      <div className="alert info">✅ {result.created.length} naye items jud gaye.</div>
+      {result.skipped.length > 0 && <div className="alert warn small">Ye pehle se the, inhe chhod diya (badle nahi): {result.skipped.join(', ')}</div>}
+      <button className="btn primary block" onClick={onDone}>Theek hai</button>
+    </Modal>
+  );
+  return (
+    <Modal title="📋 Excel se items jodo" onClose={onClose}>
+      <p className="muted small" style={{ marginTop: -8 }}>
+        Excel / Google Sheet mein columns is kram mein rakhiye: <b>Naam · Stock · Rate</b> · Unit · Minimum · Model (aakhri 3 zaroori nahi). Rows select karke copy kariye aur neeche paste kariye. Phone par har line mein comma se likh bhi sakte hain.
+      </p>
+      <a className="btn sm ghost mb" href={template} download="YAGAMI-items-template.csv">⬇ Khaali Excel format download</a>
+      <textarea className="input" rows={7} value={text} onChange={(e) => setText(e.target.value)} placeholder={'Splendor Plus Harness, 25, 500\nPulsar 150 Harness, 10, 850, pc, 3\n1.5mm Red Wire, 500, 6.5, meter, 100'} style={{ fontFamily: 'monospace', fontSize: 14 }} />
+      {rows.length > 0 && (
+        <>
+          <div className="muted small mt mb">{good.length} sahi{bad.length ? ` · ${bad.length} mein galti` : ''} · stock value {money(total)}</div>
+          <div className="scroll-x" style={{ maxHeight: 260, overflowY: 'auto' }}>
+            <table className="tbl">
+              <thead><tr><th>Naam</th><th className="num">Stock</th><th className="num">Rate</th><th className="num">Min</th></tr></thead>
+              <tbody>
+                {rows.map((r, i) => (
+                  <tr key={i} style={r.error ? { background: 'rgba(255,80,80,.12)' } : undefined}>
+                    <td>{r.name || '—'}{r.error && <div className="small" style={{ color: 'var(--red)' }}>{r.error}</div>}</td>
+                    <td className="num">{r.opening_qty || 0} {r.unit}</td>
+                    <td className="num">{r.sale_rate ? money(r.sale_rate) : '—'}</td>
+                    <td className="num">{r.min_stock || '—'}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </>
+      )}
+      <button className="btn primary block mt" disabled={busy || good.length === 0} onClick={submit}>{busy ? 'Jod raha hai…' : `${good.length} items jodo`}</button>
+      {bad.length > 0 && good.length > 0 && <div className="hint mt">Laal wali lines chhod di jayengi.</div>}
     </Modal>
   );
 }

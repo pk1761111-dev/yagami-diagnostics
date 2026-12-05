@@ -325,3 +325,20 @@ describe('weekly stock count and missing goods', () => {
     expect(after).toBe(before + 1);
   });
 });
+
+describe('bulk add from Excel', () => {
+  it('adds many items with opening stock and skips names that already exist', async () => {
+    const r = await owner.post('/api/inventory/products/bulk', { items: [
+      { name: 'Bulk Harness A', sale_rate: 500, opening_qty: 25, min_stock: 5 },
+      { name: 'Bulk Wire', kind: 'raw', unit: 'meter', sale_rate: 6.5, opening_qty: 500 },
+      { name: 'bulk harness a', sale_rate: 1 },
+      { name: 'Splendor Harness', sale_rate: 1 },
+    ] });
+    expect(r.status).toBe(201);
+    expect(r.body.created).toEqual(['Bulk Harness A', 'Bulk Wire']);
+    expect(r.body.skipped).toHaveLength(2);
+    const a = (await pool.query(`SELECT stock_qty, min_stock FROM products WHERE name='Bulk Harness A'`)).rows[0];
+    expect(Number(a.stock_qty)).toBe(25);
+    expect((await s1.post('/api/inventory/products/bulk', { items: [{ name: 'Nope', sale_rate: 1 }] })).status).toBe(403);
+  });
+});

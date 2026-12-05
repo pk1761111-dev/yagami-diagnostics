@@ -164,6 +164,32 @@ inventoryRouter.post('/products', requireAuth(...MANAGERS), async (req, res) => 
   res.status(201).json({ product });
 });
 
+/** Bulk add from a pasted Excel sheet. Items whose name already exists are skipped, never overwritten. */
+inventoryRouter.post('/products/bulk', requireAuth(...MANAGERS), async (req, res) => {
+  const u = req.user!;
+  const b = z.object({ items: z.array(productCreate).min(1).max(500) }).parse(req.body);
+  const out = await tx(async (c) => {
+    const created: string[] = [];
+    const skipped: string[] = [];
+    const seen = new Set<string>();
+    for (const it of b.items) {
+      const key = it.name.toLowerCase();
+      if (seen.has(key) || (await c.query(`SELECT 1 FROM products WHERE active AND lower(name)=$1`, [key])).rowCount) { skipped.push(it.name); continue; }
+      seen.add(key);
+      const p = (await c.query(
+        `INSERT INTO products(name, kind, unit, vehicle_model, location, sale_rate, cost_rate, mrp, min_stock, notes, created_by)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING *`,
+        [it.name, it.kind, it.unit, it.vehicle_model, it.location, it.sale_rate, it.cost_rate ?? null, it.mrp ?? null, it.min_stock, it.notes, u.id],
+      )).rows[0];
+      if (it.opening_qty) await moveStock(c, u, p.id, it.opening_qty, 'stock_in', { rate: it.cost_rate ?? null, note: 'Opening stock (bulk)' });
+      created.push(it.name);
+    }
+    await audit(c, { actor: u.id, action: 'product.bulk_create', entity: 'product_bulk', after: { created, skipped }, ip: req.ip });
+    return { created, skipped };
+  });
+  res.status(201).json(out);
+});
+
 inventoryRouter.patch('/products/:id', requireAuth(...MANAGERS), async (req, res) => {
   const u = req.user!;
   const b = productFields.partial().extend({ active: z.boolean().optional(), reason: text(300) }).parse(req.body);
