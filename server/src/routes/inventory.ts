@@ -230,8 +230,18 @@ inventoryRouter.get('/products/:id', requireAuth(), async (req, res) => {
 /** Naya maal aaya: stock badhao. */
 inventoryRouter.post('/products/:id/stock-in', requireAuth(), async (req, res) => {
   const u = req.user!;
-  const b = z.object({ qty, rate: money.optional().nullable(), supplier: text(120), bill_no: text(60), note: text(300) }).parse(req.body);
+  const b = z.object({ qty, rate: money.optional().nullable(), sale_rate: money.optional().nullable(), supplier: text(120), bill_no: text(60), note: text(300) }).parse(req.body);
   const product = await tx(async (c) => {
+    // The simple Stock In screen also carries "kitne ka" (the item's rate). Only the Owner may change it.
+    if (b.sale_rate != null) {
+      const cur = (await c.query(`SELECT * FROM products WHERE id=$1 FOR UPDATE`, [req.params.id])).rows[0];
+      if (!cur) throw notFound('Item not found');
+      if (cur.sale_rate !== b.sale_rate) {
+        if (u.role !== 'owner') throw forbidden('Rate sirf Owner badal sakta hai');
+        const after = (await c.query(`UPDATE products SET sale_rate=$1, updated_at=now() WHERE id=$2 RETURNING *`, [b.sale_rate, cur.id])).rows[0];
+        await audit(c, { actor: u.id, action: 'product.update', entity: 'product', id: cur.id, before: cur, after, reason: 'Stock In par rate', ip: req.ip });
+      }
+    }
     const p = await moveStock(c, u, req.params.id as string, b.qty, 'stock_in', { rate: b.rate ?? null, supplier: b.supplier, billNo: b.bill_no, note: b.note });
     await audit(c, { actor: u.id, action: 'stock.in', entity: 'product', id: p.id, after: { qty: b.qty, rate: b.rate, supplier: b.supplier, bill_no: b.bill_no, balance: p.stock_qty }, ip: req.ip });
     return p;
@@ -293,7 +303,7 @@ inventoryRouter.post('/sales', requireAuth(), async (req, res) => {
       party_mobile: text(20),
       city: text(80),
       channel: z.enum(['shiprocket', 'dealer', 'counter', 'other']).default('shiprocket'),
-      pay_mode: z.enum(['cod', 'prepaid', 'credit']).default('cod'),
+      pay_mode: z.enum(['cod', 'prepaid', 'credit']).default('credit'),
       courier: text(60),
       awb: text(60),
       note: text(500),

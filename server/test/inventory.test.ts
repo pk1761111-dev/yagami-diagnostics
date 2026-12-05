@@ -342,3 +342,21 @@ describe('bulk add from Excel', () => {
     expect((await s1.post('/api/inventory/products/bulk', { items: [{ name: 'Nope', sale_rate: 1 }] })).status).toBe(403);
   });
 });
+
+describe('simple screens', () => {
+  it('stock in can set the rate (owner only) and a plain sale waits for cash or UTR', async () => {
+    const p = (await owner.post('/api/inventory/products', { name: 'V519 Test', sale_rate: 0 })).body.product;
+    expect((await s1.post(`/api/inventory/products/${p.id}/stock-in`, { qty: 5, sale_rate: 999 })).status).toBe(403);
+    expect((await owner.post(`/api/inventory/products/${p.id}/stock-in`, { qty: 10, sale_rate: 2500 })).status).toBe(200);
+    const pr = (await owner.get(`/api/inventory/products/${p.id}`)).body.product;
+    expect(Number(pr.stock_qty)).toBe(10);
+    expect(pr.stock_value).toBe('25000.00');
+    const s = (await s1.post('/api/inventory/sales', { party_name: 'Ramesh', items: [{ product_id: p.id, qty: 1, unit_price: 2400 }] })).body.sale;
+    expect(s.pay_mode).toBe('credit');
+    expect(s.on_hold).toBe(true);
+    expect(Number((await owner.get(`/api/inventory/products/${p.id}`)).body.product.stock_qty)).toBe(9);
+    const c = await owner.post(`/api/inventory/sales/${s.id}/credit`, { amount: 2400, method: 'cash', credit_date: istToday() });
+    expect(c.status).toBe(200);
+    expect(c.body.sale.on_hold).toBe(false);
+  });
+});
