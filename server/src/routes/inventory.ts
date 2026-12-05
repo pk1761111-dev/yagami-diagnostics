@@ -448,6 +448,60 @@ inventoryRouter.post('/sales/:id/credit', requireAuth(...MANAGERS), async (req, 
   res.json({ sale: await one(`${SALE_SELECT} WHERE s.id=$1`, [out.id]) });
 });
 
+// ---------------------------------------------------------------- sales register & customers
+const ACTIVE_SALE = `s.status NOT IN ('rto','cancelled')`;
+
+/** Month report: item-wise pc and amount sold, plus every stock out of that month. */
+inventoryRouter.get('/report', requireAuth(), async (req, res) => {
+  const { month } = z.object({ month: z.string().regex(/^\d{4}-\d{2}$/).optional() }).parse(req.query);
+  const m = month ?? (await one(`SELECT to_char(ist_today(), 'YYYY-MM') AS m`))!.m;
+  const range = `ist_date(s.created_at) >= to_date($1,'YYYY-MM') AND ist_date(s.created_at) < (to_date($1,'YYYY-MM') + interval '1 month')`;
+  const items = (await q(
+    `SELECT p.id, p.name, p.unit, SUM(si.qty)::numeric(14,3) AS qty, SUM(si.line_total)::numeric(14,2) AS amount, count(DISTINCT s.id)::int AS orders
+       FROM sale_items si JOIN sales s ON s.id=si.sale_id JOIN products p ON p.id=si.product_id
+      WHERE ${ACTIVE_SALE} AND ${range}
+      GROUP BY p.id, p.name, p.unit ORDER BY SUM(si.line_total) DESC`,
+    [m],
+  )).rows;
+  const totals = (await q(
+    `SELECT count(*)::int AS orders, COALESCE(SUM(total),0)::numeric(14,2) AS amount,
+            COALESCE(SUM(credit_amount) FILTER (WHERE credited_at IS NOT NULL),0)::numeric(14,2) AS received,
+            COALESCE(SUM(total) FILTER (WHERE credited_at IS NULL),0)::numeric(14,2) AS on_hold,
+            count(DISTINCT COALESCE(NULLIF(party_mobile,''), lower(party_name)))::int AS customers
+       FROM sales s WHERE ${ACTIVE_SALE} AND ${range}`,
+    [m],
+  )).rows[0];
+  const sales = (await q(`${SALE_SELECT} WHERE ${range} ORDER BY s.created_at DESC LIMIT 1000`, [m])).rows;
+  res.json({ month: m, items, totals, sales });
+});
+
+/** Customers from stock outs, one per mobile number (or name if no number), with their latest area. */
+inventoryRouter.get('/parties', requireAuth(), async (req, res) => {
+  const f = z.object({ q: z.string().trim().max(80).optional(), area: z.string().trim().max(80).optional() }).parse(req.query);
+  const p: unknown[] = [];
+  const w: string[] = [ACTIVE_SALE];
+  if (f.q) { p.push(`%${f.q.toLowerCase()}%`); w.push(`(lower(s.party_name) LIKE $${p.length} OR COALESCE(s.party_mobile,'') LIKE $${p.length} OR lower(COALESCE(s.city,'')) LIKE $${p.length})`); }
+  const r = await q(
+    `WITH g AS (
+       SELECT COALESCE(NULLIF(s.party_mobile,''), lower(s.party_name)) AS k, s.*
+         FROM sales s WHERE ${w.join(' AND ')}
+     )
+     SELECT k,
+            (array_agg(party_name ORDER BY created_at DESC))[1] AS name,
+            (array_agg(party_mobile ORDER BY created_at DESC))[1] AS mobile,
+            (array_agg(city ORDER BY created_at DESC) FILTER (WHERE city IS NOT NULL AND city <> ''))[1] AS area,
+            count(*)::int AS orders, SUM(total)::numeric(14,2) AS amount,
+            COALESCE(SUM(total) FILTER (WHERE credited_at IS NULL),0)::numeric(14,2) AS on_hold,
+            max(created_at) AS last_order,
+            (ist_today() - ist_date(max(created_at)))::int AS days_since
+       FROM g GROUP BY k ORDER BY max(created_at) DESC LIMIT 1000`,
+    p,
+  );
+  let parties = r.rows;
+  if (f.area) parties = parties.filter((x) => (x.area ?? '').toLowerCase() === f.area!.toLowerCase());
+  res.json({ parties });
+});
+
 // ---------------------------------------------------------------- weekly stock count
 /** A physical count is due if none was submitted in this many days. */
 export const STOCK_CHECK_DAYS = 7;

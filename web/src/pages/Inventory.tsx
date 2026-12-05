@@ -21,7 +21,7 @@ const qtyFmt = (v: any) => String(Number(v ?? 0));
 
 export function Inventory() {
   const [params, setParams] = useSearchParams();
-  const tab = ['orders', 'check'].includes(params.get('tab') ?? '') ? params.get('tab')! : 'stock';
+  const tab = ['orders', 'check', 'sales', 'parties'].includes(params.get('tab') ?? '') ? params.get('tab')! : 'stock';
   const { data: sum, reload: reloadSum } = useLoad(() => api.get('/inventory/summary'), []);
   const [tick, setTick] = useState(0);
   const { data: godownItems, reload: reloadItems } = useLoad(() => api.get('/inventory/products'), []);
@@ -99,12 +99,18 @@ export function Inventory() {
           <Stat label="Is mahine kam rate par becha" value={money(sum.month.discount)} sub={num(sum.month.short_credit) ? `${money(sum.month.short_credit)} kam credit hua` : 'rate se fark'} tone="blue" />
         </div>
       )}
-      <div className="tabs">
+      <div className="tabs" style={{ overflowX: 'auto', flexWrap: 'nowrap' }}>
         <button className={tab === 'stock' ? 'on' : ''} onClick={() => setTab('stock')}>Stock</button>
         <button className={tab === 'orders' ? 'on' : ''} onClick={() => setTab('orders', { status: 'hold' })}>Payment · Hold</button>
+        <button className={tab === 'sales' ? 'on' : ''} onClick={() => setTab('sales')}>Bikri</button>
+        <button className={tab === 'parties' ? 'on' : ''} onClick={() => setTab('parties')}>Grahak</button>
         <button className={tab === 'check' ? 'on' : ''} onClick={() => setTab('check')}>Ginti{sum?.watch?.missing_n ? ` · ⚠️${sum.watch.missing_n}` : ''}</button>
       </div>
-      {tab === 'stock' ? <StockTab tick={tick} onChange={refresh} /> : tab === 'orders' ? <OrdersTab tick={tick} onChange={refresh} /> : <CountTab tick={tick} onChange={refresh} />}
+      {tab === 'stock' ? <StockTab tick={tick} onChange={refresh} />
+        : tab === 'orders' ? <OrdersTab tick={tick} onChange={refresh} />
+        : tab === 'sales' ? <SalesTab tick={tick} onChange={refresh} />
+        : tab === 'parties' ? <PartiesTab tick={tick} />
+        : <CountTab tick={tick} onChange={refresh} />}
       {openItem && <ProductDetail id={openItem} onClose={() => setOpenItem(null)} onChange={refresh} />}
       {addItem && <ProductForm onClose={() => setAddItem(false)} onDone={() => { setAddItem(false); setTab('stock'); refresh(); }} />}
       {newSale && <SaleNew onClose={() => setNewSale(false)} onDone={() => { setNewSale(false); setTab('orders', { status: 'hold' }); refresh(); }} />}
@@ -408,6 +414,16 @@ function SaleNew({ onClose, onDone, preset }: { onClose: () => void; onDone: () 
   const set = (k: string) => (e: any) => setF({ ...f, [k]: e.target.value });
   const setLine = (i: number, patch: Partial<Line>) => setLines(lines.map((l, j) => (j === i ? { ...l, ...patch } : l)));
   const pick = (i: number, id: string) => setLine(i, { product_id: id, unit_price: id ? String(num(byId[id]?.sale_rate) || '') : '' });
+  // Known customers: typing a saved number fills in name and area.
+  const { data: partyData } = useLoad(() => api.get('/inventory/parties'), []);
+  const parties: any[] = partyData?.parties ?? [];
+  const areas = useMemo(() => [...new Set(parties.map((x) => x.area).filter(Boolean))].sort() as string[], [parties]);
+  const known = useMemo(() => (f.party_mobile.replace(/\D/g, '').length >= 10 ? parties.find((x) => (x.mobile ?? '').replace(/\D/g, '').endsWith(f.party_mobile.replace(/\D/g, '').slice(-10))) : null), [f.party_mobile, parties]);
+  const onMobile = (v: string) => {
+    const digits = v.replace(/\D/g, '');
+    const hit = digits.length >= 10 ? parties.find((x) => (x.mobile ?? '').replace(/\D/g, '').endsWith(digits.slice(-10))) : null;
+    setF({ ...f, party_mobile: v, ...(hit && !f.party_name && { party_name: hit.name }), ...(hit && !f.city && hit.area && { city: hit.area }) });
+  };
   const total = lines.reduce((a, l) => a + num(l.qty) * num(l.unit_price), 0);
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -428,8 +444,12 @@ function SaleNew({ onClose, onDone, preset }: { onClose: () => void; onDone: () 
       <form onSubmit={submit}>
         <div className="form-grid" style={{ gridTemplateColumns: '1fr 1fr' }}>
           <Field label="Kisko ja raha hai" required><input className="input" value={f.party_name} onChange={set('party_name')} required minLength={2} placeholder="Naam" autoFocus /></Field>
-          <Field label="Mobile number"><input className="input" inputMode="tel" value={f.party_mobile} onChange={set('party_mobile')} placeholder="98xxxxxxxx" /></Field>
+          <Field label="Mobile number"><input className="input" inputMode="tel" value={f.party_mobile} onChange={(e) => onMobile(e.target.value)} placeholder="98xxxxxxxx" /></Field>
         </div>
+        <Field label="Area / shehar" hint={known ? <span className="hint">✓ Purana grahak: {known.orders} order, aakhri {dateOnly(known.last_order)}</span> : undefined}>
+          <input className="input" value={f.city} onChange={set('city')} placeholder="Jaise Meerut, Karol Bagh" list="yg-areas" />
+          <datalist id="yg-areas">{areas.map((a) => <option key={a} value={a} />)}</datalist>
+        </Field>
         {lines.map((l, i) => {
           const p = byId[l.product_id];
           return (
@@ -468,7 +488,6 @@ function SaleNew({ onClose, onDone, preset }: { onClose: () => void; onDone: () 
         {more && (
           <>
             <div className="form-grid">
-              <Field label="Shehar"><input className="input" value={f.city} onChange={set('city')} /></Field>
               <Field label="Courier"><input className="input" value={f.courier} onChange={set('courier')} /></Field>
               <Field label="AWB / tracking no."><input className="input" value={f.awb} onChange={set('awb')} /></Field>
             </div>
@@ -812,5 +831,134 @@ function BulkAdd({ onClose, onDone }: { onClose: () => void; onDone: () => void 
       <button className="btn primary block mt" disabled={busy || good.length === 0} onClick={submit}>{busy ? 'Jod raha hai…' : `${good.length} items jodo`}</button>
       {bad.length > 0 && good.length > 0 && <div className="hint mt">Laal wali lines chhod di jayengi.</div>}
     </Modal>
+  );
+}
+
+// ---------------------------------------------------------------- sales register (Bikri)
+const monthShift = (m: string, d: number) => { const [y, mo] = m.split('-').map(Number); const t = new Date(Date.UTC(y, mo - 1 + d, 1)); return `${t.getUTCFullYear()}-${String(t.getUTCMonth() + 1).padStart(2, '0')}`; };
+const monthName = (m: string) => new Date(m + '-01T00:00:00').toLocaleDateString('hi-IN', { month: 'long', year: 'numeric' });
+
+function SalesTab({ tick, onChange }: { tick: number; onChange: () => void }) {
+  const [month, setMonth] = useState(() => new Date(Date.now() + 5.5 * 3600_000).toISOString().slice(0, 7));
+  const [search, setSearch] = useState('');
+  const { data, error, loading, reload } = useLoad(() => api.get(`/inventory/report?month=${month}`), [month, tick]);
+  const [open, setOpen] = useState<string | null>(null);
+  const sales: any[] = (data?.sales ?? []).filter((x: any) => {
+    const t = search.trim().toLowerCase();
+    return !t || x.party_name.toLowerCase().includes(t) || (x.party_mobile ?? '').includes(t) || (x.city ?? '').toLowerCase().includes(t) || (x.items ?? []).some((i: any) => i.name.toLowerCase().includes(t));
+  });
+  return (
+    <>
+      <div className="card mb" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: 10 }}>
+        <button className="btn sm ghost" onClick={() => setMonth(monthShift(month, -1))}>◀</button>
+        <b>{monthName(month)}</b>
+        <button className="btn sm ghost" onClick={() => setMonth(monthShift(month, 1))}>▶</button>
+      </div>
+      {error && <ErrorBox msg={error} />}
+      {loading && !data ? <Loading /> : data && (
+        <>
+          <div className="card mb">
+            <div className="muted small" style={{ fontWeight: 700, letterSpacing: '.04em', marginBottom: 8 }}>IS MAHINE KAUN SA ITEM KITNA BIKA</div>
+            {data.items.length === 0 ? <div className="muted">Is mahine koi bikri nahi.</div> : (
+              <table className="tbl" style={{ width: '100%' }}>
+                <thead><tr><th>Item</th><th className="num">Pc</th><th className="num">Amount</th></tr></thead>
+                <tbody>
+                  {data.items.map((i: any) => (
+                    <tr key={i.id}><td style={{ fontWeight: 600 }}>{i.name}</td><td className="num">{qtyFmt(i.qty)}{i.unit !== 'pc' ? ` ${i.unit}` : ''}</td><td className="num">{money(i.amount)}</td></tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', borderTop: '2px solid var(--yellow)', marginTop: 10, paddingTop: 10 }}>
+              <div><b>TOTAL BIKRI</b><div className="muted small">{data.totals.orders} order · {data.totals.customers} grahak</div></div>
+              <div style={{ fontSize: 24, fontWeight: 800, color: 'var(--yellow)' }}>{money(data.totals.amount)}</div>
+            </div>
+            <div className="muted small mt">✅ Aaya {money(data.totals.received)} · ⏳ Hold {money(data.totals.on_hold)}</div>
+          </div>
+          <div className="searchbar">
+            <span className="ic"><Icon name="search" size={18} /></span>
+            <input className="input" placeholder="Naam, number, area ya item" value={search} onChange={(e) => setSearch(e.target.value)} />
+          </div>
+          <div className="card" style={{ padding: '4px 14px' }}>
+            {sales.length === 0 ? <Empty>Koi stock out nahi.</Empty> : (
+              <div className="list">
+                {sales.map((x: any) => (
+                  <div key={x.id} className="row" style={{ cursor: 'pointer' }} onClick={() => setOpen(x.id)}>
+                    <div className="grow">
+                      <div className="title">{x.party_name}{x.party_mobile && <span className="muted small"> · {x.party_mobile}</span>}</div>
+                      <div className="meta">{dateOnly(x.created_at)}{x.city ? ` · ${x.city}` : ''} · {(x.items ?? []).map((i: any) => `${i.name} ×${qtyFmt(i.qty)}`).join(', ')}</div>
+                      <div className="badges">
+                        {['rto', 'cancelled'].includes(x.status) ? <span className="badge">{SALE_STATUS[x.status]}</span> : payBadge(x)}
+                        <span className="badge">{x.pay_mode === 'cod' ? 'COD' : x.credit_method === 'cash' ? 'Cash' : x.credit_method === 'online' ? 'Online' : 'Baad mein'}</span>
+                      </div>
+                    </div>
+                    <div className="right"><div className={`money ${x.credited_at ? 'green' : 'yellow'}`}>{money(x.total)}</div><div className="muted small">{x.sale_no}</div></div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </>
+      )}
+      {open && <SaleDetail id={open} onClose={() => setOpen(null)} onChange={() => { reload(); onChange(); }} />}
+    </>
+  );
+}
+
+// ---------------------------------------------------------------- customers by area (Grahak)
+function PartiesTab({ tick }: { tick: number }) {
+  const [search, setSearch] = useState('');
+  const [area, setArea] = useState('');
+  const { data, error, loading } = useLoad(() => api.get(`/inventory/parties${search.trim() ? `?q=${encodeURIComponent(search.trim())}` : ''}`), [search, tick]);
+  const all: any[] = data?.parties ?? [];
+  const areas = useMemo(() => {
+    const m = new Map<string, number>();
+    all.forEach((x) => { const a = x.area || 'Area nahi likha'; m.set(a, (m.get(a) ?? 0) + 1); });
+    return [...m.entries()].sort((a, b) => b[1] - a[1]);
+  }, [all]);
+  const shown = area ? all.filter((x) => (x.area || 'Area nahi likha') === area) : all;
+  const groups = useMemo(() => {
+    const m = new Map<string, any[]>();
+    shown.forEach((x) => { const a = x.area || 'Area nahi likha'; m.set(a, [...(m.get(a) ?? []), x]); });
+    return [...m.entries()].sort((a, b) => b[1].length - a[1].length);
+  }, [shown]);
+  const wa = (mobile: string) => `https://wa.me/${mobile.replace(/\D/g, '').length === 10 ? '91' : ''}${mobile.replace(/\D/g, '')}`;
+  return (
+    <>
+      <div className="searchbar">
+        <span className="ic"><Icon name="search" size={18} /></span>
+        <input className="input" placeholder="Naam, number ya area" value={search} onChange={(e) => setSearch(e.target.value)} />
+      </div>
+      <div className="filters">
+        <button className={`chip ${!area ? 'on' : ''}`} onClick={() => setArea('')}>Sab ({all.length})</button>
+        {areas.map(([a, n]) => <button key={a} className={`chip ${area === a ? 'on' : ''}`} onClick={() => setArea(area === a ? '' : a)}>{a} ({n})</button>)}
+      </div>
+      {error && <ErrorBox msg={error} />}
+      {loading && !data ? <Loading /> : all.length === 0 ? <div className="card"><Empty>Stock Out karte hi grahak yahan apne aap judte jayenge.</Empty></div> : groups.map(([a, list]) => (
+        <div key={a} className="card mb" style={{ padding: '10px 14px' }}>
+          <h3 style={{ margin: '4px 0 6px' }}>📍 {a} <span className="muted small">· {list.length} grahak</span></h3>
+          <div className="list">
+            {list.map((x) => (
+              <div key={x.k} className="row">
+                <div className="grow">
+                  <div className="title">{x.name}</div>
+                  <div className="meta">{x.mobile ?? 'number nahi'} · {x.orders} order · {money(x.amount)}</div>
+                  <div className="badges">
+                    <span className={`badge ${x.days_since > 30 ? 'orange' : ''}`}>Aakhri order {x.days_since === 0 ? 'aaj' : `${x.days_since} din pehle`}</span>
+                    {num(x.on_hold) > 0 && <span className="badge orange">⏳ {money(x.on_hold)} baaki</span>}
+                  </div>
+                </div>
+                {x.mobile && (
+                  <div className="right" style={{ display: 'flex', gap: 6 }}>
+                    <a className="btn sm" href={`tel:${x.mobile}`} aria-label={`Call ${x.name}`}><Icon name="phone" size={16} /></a>
+                    <a className="btn sm" href={wa(x.mobile)} target="_blank" rel="noreferrer" aria-label={`WhatsApp ${x.name}`}>WA</a>
+                  </div>
+                )}
+              </div>
+            ))}
+          </div>
+        </div>
+      ))}
+    </>
   );
 }

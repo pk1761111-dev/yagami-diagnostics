@@ -401,3 +401,24 @@ describe('stock out with payment type', () => {
     expect(Number((await owner.get(`/api/inventory/products/${p.id}`)).body.product.stock_qty)).toBe(before);
   });
 });
+
+describe('sales register and customers by area', () => {
+  it('month report and customer list', async () => {
+    const p = (await owner.post('/api/inventory/products', { name: 'Report Item', sale_rate: 100, opening_qty: 20 })).body.product;
+    await s1.post('/api/inventory/sales', { party_name: 'Mohan', party_mobile: '9000000001', city: 'Meerut', paid_method: 'cash', items: [{ product_id: p.id, qty: 2 }] });
+    await s1.post('/api/inventory/sales', { party_name: 'Mohan Auto', party_mobile: '9000000001', city: 'Meerut', items: [{ product_id: p.id, qty: 1, unit_price: 90 }] });
+    await s1.post('/api/inventory/sales', { party_name: 'Sohan', party_mobile: '9000000002', city: 'Agra', items: [{ product_id: p.id, qty: 3 }] });
+    const r = (await s1.get('/api/inventory/report')).body;
+    const it = r.items.find((x: any) => x.name === 'Report Item');
+    expect(Number(it.qty)).toBe(6);
+    expect(it.amount).toBe('590.00');
+    expect(r.sales.some((x: any) => x.party_mobile === '9000000002')).toBe(true);
+    const parties = (await s1.get('/api/inventory/parties')).body.parties;
+    const mohan = parties.find((x: any) => x.mobile === '9000000001');
+    expect(mohan.orders).toBe(2);
+    expect(mohan.name).toBe('Mohan Auto');
+    expect(mohan.area).toBe('Meerut');
+    expect((await s1.get('/api/inventory/parties?area=agra')).body.parties.map((x: any) => x.name)).toEqual(['Sohan']);
+    expect((await s1.get('/api/inventory/parties?q=9000000002')).body.parties).toHaveLength(1);
+  });
+});

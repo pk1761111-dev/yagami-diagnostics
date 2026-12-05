@@ -14,8 +14,10 @@ type NavItem = { to: string; tab: string; label: string; icon: string; adminOnly
 const NAV: NavItem[] = [
   { to: '/inventory', tab: 'stock', label: 'Stock', icon: 'box' },
   { to: '/inventory?tab=orders&status=hold', tab: 'orders', label: 'Payment', icon: 'rupee' },
-  { to: '/inventory?tab=check', tab: 'check', label: 'Ginti', icon: 'flag' },
+  { to: '/inventory?tab=sales', tab: 'sales', label: 'Bikri', icon: 'chart' },
+  { to: '/inventory?tab=parties', tab: 'parties', label: 'Grahak', icon: 'users' },
   { to: '/notifications', tab: '', label: 'Alerts', icon: 'bell' },
+  { to: '/inventory?tab=check', tab: 'check', label: 'Ginti', icon: 'flag' },
   { to: '/team', tab: '', label: 'Team', icon: 'team', adminOnly: true },
   { to: '/audit', tab: '', label: 'Audit log', icon: 'shield', adminOnly: true },
 ];
@@ -40,7 +42,7 @@ function Shell() {
   const admin = user!.realRole !== 'stock';
   const owner = user!.role === 'owner';
   const items = NAV.filter((n) => !n.adminOnly || (owner && admin));
-  const mobileItems = NAV.slice(0, 4);
+  const mobileItems = NAV.slice(0, 5);
   const loc = useLocation();
   const curTab = loc.pathname === '/inventory' ? (new URLSearchParams(loc.search).get('tab') || 'stock') : '';
   const isOn = (n: NavItem) => (n.tab ? curTab === n.tab : loc.pathname === n.to);
