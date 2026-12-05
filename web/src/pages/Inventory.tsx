@@ -103,6 +103,9 @@ function StockTab({ tick, onChange }: { tick: number; onChange: () => void }) {
         {manager && <button className="chip" onClick={() => setBulk(true)}>📋 Excel se jodo</button>}
       </div>
       {error && <ErrorBox msg={error} />}
+      {data?.products?.length > 0 && (
+        <div className="muted small mb">{data.products.length} items · kul stock value <b style={{ color: 'var(--yellow)' }}>{money(data.products.reduce((a: number, x: any) => a + num(x.stock_value), 0))}</b></div>
+      )}
       <div className="card" style={{ padding: '4px 14px' }}>
         {loading && !data ? <Loading /> : data.products.length === 0 ? (
           <Empty>{manager ? 'Koi item nahi. "Naya item" ya "📋 Excel se jodo" se items jodiye.' : 'Koi item nahi.'}</Empty>
@@ -149,6 +152,8 @@ function ProductForm({ p, onClose, onDone }: { p?: any; onClose: () => void; onD
   });
   const [busy, setBusy] = useState(false);
   const set = (k: string) => (e: any) => setF({ ...f, [k]: e.target.value });
+  const { data: sumData } = useLoad(() => api.get('/inventory/summary'), []);
+  const godown = sumData ? num(sumData.stock.stock_value) : null;
   const rateLocked = !!p && !owner;
   const rateChanged = !!p && (String(num(p.sale_rate)) !== f.sale_rate || String(p.cost_rate ? num(p.cost_rate) : '') !== f.cost_rate);
   const submit = async (e: React.FormEvent) => {
@@ -183,7 +188,12 @@ function ProductForm({ p, onClose, onDone }: { p?: any; onClose: () => void; onD
           <Field label="Rack / jagah"><input className="input" value={f.location} onChange={set('location')} placeholder="Rack A2" /></Field>
           {!p && <Field label={`Abhi kitna stock hai (${f.unit})`}><input className="input" inputMode="decimal" value={f.opening_qty} onChange={set('opening_qty')} placeholder="10" /></Field>}
         </div>
-        {!p && f.sale_rate && f.opening_qty && <div className="alert info small">Stock value: {f.opening_qty} × {money(f.sale_rate)} = <b>{money(num(f.opening_qty) * num(f.sale_rate))}</b></div>}
+        {!p && (
+          <div className="alert info small">
+            Is item ka total: {f.opening_qty || 0} × {money(f.sale_rate || 0)} = <b>{money(num(f.opening_qty) * num(f.sale_rate))}</b>
+            {godown != null && <div>Godown ka total: {money(godown)} + {money(num(f.opening_qty) * num(f.sale_rate))} = <b>{money(godown + num(f.opening_qty) * num(f.sale_rate))}</b></div>}
+          </div>
+        )}
         {rateChanged && owner && <Field label="Rate badalne ka kaaran"><input className="input" value={f.reason} onChange={set('reason')} placeholder="Naya rate list" /></Field>}
         <Field label="Note"><textarea className="input" rows={2} value={f.notes} onChange={set('notes')} /></Field>
         <button className="btn primary block" disabled={busy}>{busy ? 'Saving…' : 'Save'}</button>
@@ -195,6 +205,8 @@ function ProductForm({ p, onClose, onDone }: { p?: any; onClose: () => void; onD
 function StockIn({ p, onClose, onDone }: { p: any; onClose: () => void; onDone: () => void }) {
   const toast = useToast();
   const [f, setF] = useState({ qty: '', rate: p.cost_rate ? String(num(p.cost_rate)) : '', supplier: '', bill_no: '', note: '' });
+  const { data: sumData } = useLoad(() => api.get('/inventory/summary'), []);
+  const godown = sumData ? num(sumData.stock.stock_value) : null;
   const [busy, setBusy] = useState(false);
   const set = (k: string) => (e: any) => setF({ ...f, [k]: e.target.value });
   const submit = async (e: React.FormEvent) => {
@@ -211,7 +223,12 @@ function StockIn({ p, onClose, onDone }: { p: any; onClose: () => void; onDone: 
       <p className="muted small" style={{ marginTop: -8 }}>Abhi stock: <b>{qtyFmt(p.stock_qty)} {p.unit}</b></p>
       <form onSubmit={submit}>
         <Field label={`Kitna maal aaya (${p.unit})`} required><input className="input" inputMode="decimal" value={f.qty} onChange={set('qty')} required autoFocus /></Field>
-        {f.qty && <div className="alert info small">Naya stock: {qtyFmt(p.stock_qty)} + {f.qty} = <b>{num(p.stock_qty) + num(f.qty)} {p.unit}</b> · value {money((num(p.stock_qty) + num(f.qty)) * num(p.sale_rate))}</div>}
+        {f.qty && (
+          <div className="alert info small">
+            Naya stock: {qtyFmt(p.stock_qty)} + {f.qty} = <b>{num(p.stock_qty) + num(f.qty)} {p.unit}</b> · item total <b>{money((num(p.stock_qty) + num(f.qty)) * num(p.sale_rate))}</b>
+            {godown != null && <div>Godown ka total: {money(godown)} + {money(num(f.qty) * num(p.sale_rate))} = <b>{money(godown + num(f.qty) * num(p.sale_rate))}</b></div>}
+          </div>
+        )}
         <div className="form-grid">
           <Field label="Kharid rate (₹)"><input className="input" inputMode="decimal" value={f.rate} onChange={set('rate')} /></Field>
           <Field label="Supplier"><input className="input" value={f.supplier} onChange={set('supplier')} /></Field>
