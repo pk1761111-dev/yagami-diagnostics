@@ -314,6 +314,7 @@ inventoryRouter.post('/sales', requireAuth(), async (req, res) => {
     })
     .parse(req.body);
   if (b.paid_method && b.pay_mode === 'cod') throw bad('COD ka paisa delivery ke baad UTR se aata hai');
+  if (b.pay_mode === 'cod' && (!b.awb || b.awb.length < 4)) throw bad('COD ke liye AWB number daaliye');
   if (b.paid_method === 'online' && (!b.paid_utr || b.paid_utr.length < 4)) throw bad('Online payment ka UTR ID daaliye');
   const ids = b.items.map((i) => i.product_id);
   if (new Set(ids).size !== ids.length) throw bad('Ek item ek order mein ek hi baar daaliye (quantity badha dijiye)');

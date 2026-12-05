@@ -38,12 +38,12 @@ describe('stock value and selling below the master rate', () => {
   });
 
   it('selling 1 pc at ₹450 removes 1 pc and records ₹450 for that sale only', async () => {
-    const r = await s1.post('/api/inventory/sales', { party_name: 'Ravi Auto', city: 'Jaipur', pay_mode: 'cod', items: [{ product_id: item.id, qty: 1, unit_price: 450 }] });
+    const r = await s1.post('/api/inventory/sales', { party_name: 'Ravi Auto', city: 'Jaipur', pay_mode: 'cod', courier: 'Delhivery', awb: 'AWB1', items: [{ product_id: item.id, qty: 1, unit_price: 450 }] });
     expect(r.status).toBe(201);
     sale = r.body.sale;
     expect(sale.total).toBe('450.00');
     expect(sale.list_total).toBe('500.00');
-    expect(sale.status).toBe('packed');
+    expect(sale.status).toBe('shipped'); // COD goes out with its AWB
     expect(sale.items[0].unit_price).toBe('450.00');
 
     const p = await product(item.id);
@@ -94,7 +94,6 @@ describe('stock value and selling below the master rate', () => {
   it('COD stays on hold until delivered and credited with a UTR', async () => {
     const early = await owner.post(`/api/inventory/sales/${sale.id}/credit`, { amount: 450, utr: 'UTR123456', credit_date: istToday() });
     expect(early.status).toBe(409);
-    expect((await s1.post(`/api/inventory/sales/${sale.id}/status`, { status: 'shipped', courier: 'Delhivery', awb: 'AWB1' })).status).toBe(200);
     expect((await s1.post(`/api/inventory/sales/${sale.id}/status`, { status: 'delivered' })).status).toBe(200);
     // staff1 cannot mark money as received
     expect((await s1.post(`/api/inventory/sales/${sale.id}/credit`, { amount: 450, utr: 'UTR123456', credit_date: istToday() })).status).toBe(403);
@@ -233,7 +232,7 @@ describe('payment rules: COD online only, cash needs no UTR, prepaid pays first'
   beforeAll(async () => {
     item = (await owner.post('/api/inventory/products', { name: 'Rule Harness', sale_rate: 300, opening_qty: 50 })).body.product;
   });
-  const sell = async (pay_mode: string) => (await s1.post('/api/inventory/sales', { party_name: 'Rule Party', pay_mode, items: [{ product_id: item.id, qty: 1 }] })).body.sale;
+  const sell = async (pay_mode: string) => (await s1.post('/api/inventory/sales', { party_name: 'Rule Party', pay_mode, ...(pay_mode === 'cod' && { awb: `AWB-${Math.random().toString(36).slice(2, 8)}` }), items: [{ product_id: item.id, qty: 1 }] })).body.sale;
 
   it('COD stays on hold until an online UTR is entered; cash is refused for COD', async () => {
     const s = await sell('cod');
@@ -385,7 +384,10 @@ describe('stock out with payment type', () => {
 
   it('COD stays on hold until delivered and UTR', async () => {
     expect((await out({ pay_mode: 'cod', paid_method: 'cash' })).status).toBe(400);
-    const r = await out({ pay_mode: 'cod' });
+    expect((await out({ pay_mode: 'cod' })).status).toBe(400); // AWB required
+    const r = await out({ pay_mode: 'cod', awb: 'AWBCOD123' });
+    expect(r.body.sale.status).toBe('shipped');
+    expect(r.body.sale.awb).toBe('AWBCOD123');
     expect(r.body.sale.on_hold).toBe(true);
     expect(r.body.sale.party_mobile).toBe('9876543210');
     expect((await owner.post(`/api/inventory/sales/${r.body.sale.id}/credit`, { amount: 1000, method: 'online', utr: 'CODOUT1', credit_date: istToday() })).status).toBe(409);

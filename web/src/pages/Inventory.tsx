@@ -429,6 +429,7 @@ function SaleNew({ onClose, onDone, preset }: { onClose: () => void; onDone: () 
     e.preventDefault();
     const items = lines.filter((l) => l.product_id).map((l) => ({ product_id: l.product_id, qty: l.qty, unit_price: l.unit_price === '' ? null : l.unit_price }));
     if (!items.length) return toast('Item chuniye', 'err');
+    if (pay === 'cod' && f.awb.trim().length < 4) return toast('COD ke liye AWB number daaliye', 'err');
     setBusy(true);
     try {
       const body: any = { ...f, items, pay_mode: pay === 'cod' ? 'cod' : 'credit', channel: pay === 'cod' ? 'shiprocket' : 'other' };
@@ -475,6 +476,12 @@ function SaleNew({ onClose, onDone, preset }: { onClose: () => void; onDone: () 
           <button type="button" className={`chip ${pay === 'cash' ? 'on' : ''}`} onClick={() => setPay('cash')}>💵 Cash</button>
           <button type="button" className={`chip ${pay === 'online' ? 'on' : ''}`} onClick={() => setPay('online')}>📲 Online</button>
         </div>
+        {pay === 'cod' && (
+          <div className="form-grid" style={{ gridTemplateColumns: '1fr 1fr' }}>
+            <Field label="AWB number" required><input className="input" value={f.awb} onChange={set('awb')} required minLength={4} placeholder="Tracking no." /></Field>
+            <Field label="Courier"><input className="input" value={f.courier} onChange={set('courier')} placeholder="Delhivery" /></Field>
+          </div>
+        )}
         {pay === 'online' && <Field label="UTR ID" hint={<span className="hint">Abhi nahi hai to khaali chhodiye – payment Hold mein rahega</span>}><input className="input" value={utr} onChange={(e) => setUtr(e.target.value)} /></Field>}
         <div className={`alert ${pay === 'cash' || (pay === 'online' && utr.trim()) ? 'info' : 'warn'}`}>
           <b>Total: {money(total)}</b>
@@ -488,8 +495,8 @@ function SaleNew({ onClose, onDone, preset }: { onClose: () => void; onDone: () 
         {more && (
           <>
             <div className="form-grid">
-              <Field label="Courier"><input className="input" value={f.courier} onChange={set('courier')} /></Field>
-              <Field label="AWB / tracking no."><input className="input" value={f.awb} onChange={set('awb')} /></Field>
+              {pay !== 'cod' && <Field label="Courier"><input className="input" value={f.courier} onChange={set('courier')} /></Field>}
+              {pay !== 'cod' && <Field label="AWB / tracking no."><input className="input" value={f.awb} onChange={set('awb')} /></Field>}
             </div>
           </>
         )}
