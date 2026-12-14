@@ -6,9 +6,18 @@ object Data {
     // brand -> (accent colour hex, two-letter monogram)
     /** Bundled bike photos (assets/bikes) — all free under the Pexels License. Brand -> (file, credit). */
     val photoCredits: Map<String, Pair<String, String>> = linkedMapOf(
+        "TVS" to ("tvs.jpg" to "Pexels photo 12801272 (Pexels License)"),
+        "Bajaj" to ("bajaj.jpg" to "Pexels photo 10327107 (Pexels License)"),
+        "Hero" to ("hero.jpg" to "Pexels photo 15408973 (Pexels License)"),
+        "Honda" to ("honda.jpg" to "Pexels photo 16871614 (Pexels License)"),
         "Yamaha" to ("yamaha.jpg" to "Pexels photo 572468 (Pexels License)"),
         "Suzuki" to ("suzuki.jpg" to "Pexels photo 34963599 (Pexels License)"),
-        "Royal Enfield" to ("royal_enfield.jpg" to "Pexels photo 5661487 (Pexels License)")
+        "Royal Enfield" to ("royal_enfield.jpg" to "Pexels photo 5661487 (Pexels License)"),
+        "KTM" to ("ktm.jpg" to "Pexels photo 36838994 (Pexels License)"),
+        "Kawasaki" to ("kawasaki.jpg" to "Pexels photo 36429142 (Pexels License)"),
+        "Jawa" to ("jawa.jpg" to "Pexels photo 12350402 (Pexels License)"),
+        "Yezdi" to ("yezdi.jpg" to "Pexels photo 14690872 (Pexels License)"),
+        "Harley-Davidson" to ("harley_davidson.jpg" to "Pexels photo 13599891 (Pexels License)")
     )
 
     val brandStyle: Map<String, Pair<String, String>> = linkedMapOf(

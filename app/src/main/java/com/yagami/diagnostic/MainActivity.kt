@@ -772,6 +772,11 @@ class MainActivity : Activity() {
         val (root, body) = shell(detailBar("Step 2 of 3", b), null)
         body.addView(steps(1), lp(-1, -2))
         val style = Data.brandStyle[b] ?: ("#7A8594" to b.take(2).uppercase())
+        bundledBikePhoto(b)?.let { bmp ->
+            val banner = FrameLayout(this).apply { background = rounded(T.card, dpf(16f)); clipToOutline = true }
+            banner.addView(android.widget.ImageView(this).apply { scaleType = android.widget.ImageView.ScaleType.CENTER_CROP; setImageBitmap(bmp) }, FrameLayout.LayoutParams(-1, -1))
+            body.addView(banner, lp(-1, dp(150)).apply { bottomMargin = dp(12) })
+        }
         val chip = row().apply { setPadding(dp(14), dp(12), dp(14), dp(12)); background = vgradient(dpf(16f), alpha(T.yellow, 30), T.card).apply { setStroke(dp(1), alpha(T.yellow, 80)) } }
         chip.addView(brandIcon(b, 40), lp(dp(40), dp(40)).apply { marginEnd = dp(12) })
         val cc = col()
