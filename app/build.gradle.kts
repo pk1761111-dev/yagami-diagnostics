@@ -11,8 +11,8 @@ android {
         applicationId = "com.yagami.diagnostic"
         minSdk = 26
         targetSdk = 34
-        versionCode = 43
-        versionName = "3.0.0"
+        versionCode = 44
+        versionName = "3.0.1"
     }
     // One fixed key so every update installs over the previous version.
     // Path + password come from env (GitHub secret in CI), never from the repo.
@@ -35,10 +35,12 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
     kotlinOptions { jvmTarget = "17" }
+    testOptions { unitTests.isIncludeAndroidResources = true }
 }
 dependencies {
     implementation(platform("com.google.firebase:firebase-bom:33.7.0"))
     implementation("com.google.firebase:firebase-messaging")
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20240303")
+    testImplementation("org.robolectric:robolectric:4.13")
 }

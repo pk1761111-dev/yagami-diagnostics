@@ -33,8 +33,8 @@ class MainActivity : Activity() {
     private enum class Tab { HOME, SCAN, LIVE, REPORT, CONNECT, PRODUCTS }
 
     private val obd = Obd()
-    private val io = Executors.newSingleThreadExecutor()
-    private val net = Executors.newSingleThreadExecutor()          // internet calls, never blocks the adapter
+    private val io: java.util.concurrent.ExecutorService by lazy { Crash.guard(this, Executors.newSingleThreadExecutor()) }
+    private val net: java.util.concurrent.ExecutorService by lazy { Crash.guard(this, Executors.newSingleThreadExecutor()) }   // internet calls, never blocks the adapter
     private var updateInfo: UpdateInfo? = null
     private var selectedCode: Triple<String, String, String>? = null  // code, kind, ecu
     private var aiAnswer: String? = null
@@ -62,17 +62,23 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        Crash.install(this)
         window.statusBarColor = T.bg
         window.navigationBarColor = T.bg2
         mode = prefs().getString("mode", "bt") ?: "bt"
         brand = prefs().getString("brand", null)
         model = prefs().getString("model", null)
-        Lang.load(this)
-        DtcDb.init(this)
-        ProductDb.init(this)
-        Push.channel(this)
-        Push.subscribe(this, brand)
-        askNotificationPermission()
+        Crash.safe(this, "Lang.load", Unit) { Lang.load(this) }
+        Crash.safe(this, "DtcDb.init", Unit) { DtcDb.init(this) }
+        Crash.safe(this, "ProductDb.init", Unit) { ProductDb.init(this) }
+        Crash.safe(this, "Push", Unit) { Push.channel(this); Push.subscribe(this, brand) }
+        Crash.safe(this, "notification permission", Unit) { askNotificationPermission() }
+        val crash = Crash.take(this)
+        if (crash != null) { showCrash(crash); return }
+        startNormally()
+    }
+
+    private fun startNormally() {
         if (Auth.loggedIn(this)) net.execute {
             val code = Auth.refresh(this)
             ui.post { if ((code == 401 || code == 403) && screen != Screen.LOGIN && screen != Screen.SPLASH && screen != Screen.LANG) show(Screen.LOGIN)
@@ -82,6 +88,31 @@ class MainActivity : Activity() {
         show(Screen.SPLASH)
         if (fromPush != null) ui.postDelayed({ openFromPush(fromPush) }, 1500)
         dailyOnlineCheck()
+    }
+
+    /** Plain screen (no translations, no extras) showing the last crash, so it can be sent to YAGAMI. */
+    private fun showCrash(text: String) {
+        val root = col().apply { setBackgroundColor(T.bg); setPadding(dp(16), dp(28), dp(16), dp(16)) }
+        root.addView(TextView(this).apply { this.text = "App pichhli baar band ho gaya tha"; textSize = 20f; setTextColor(T.yellow); typeface = Typeface.DEFAULT_BOLD })
+        root.addView(TextView(this).apply { this.text = "Neeche wali report YAGAMI ko WhatsApp/share karein, taaki problem theek ho sake."; textSize = 13f; setTextColor(T.muted); setPadding(0, dp(6), 0, dp(10)) })
+        val sv = ScrollView(this)
+        sv.addView(TextView(this).apply { this.text = text; textSize = 11f; setTextColor(T.white); typeface = Typeface.MONOSPACE; setTextIsSelectable(true) })
+        root.addView(sv, lp(-1, 0, 1f))
+        val b = row().apply { setPadding(0, dp(10), 0, 0) }
+        b.addView(TextView(this).apply {
+            this.text = "Share report"; gravity = Gravity.CENTER; textSize = 15f; setTextColor(T.ink); typeface = Typeface.DEFAULT_BOLD
+            background = rounded(T.yellow, dpf(12f))
+            setOnClickListener {
+                try { startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply { type = "text/plain"; putExtra(Intent.EXTRA_TEXT, text) }, "Share")) } catch (e: Exception) {}
+            }
+        }, lp(0, dp(50), 1f).apply { marginEnd = dp(10) })
+        b.addView(TextView(this).apply {
+            this.text = "App kholo"; gravity = Gravity.CENTER; textSize = 15f; setTextColor(T.white); typeface = Typeface.DEFAULT_BOLD
+            background = rounded(T.s3, dpf(12f))
+            setOnClickListener { startNormally() }
+        }, lp(0, dp(50), 1f))
+        root.addView(b, lp(-1, -2))
+        setContentView(root)
     }
 
     override fun onDestroy() { super.onDestroy(); io.execute { obd.close() } }
@@ -115,6 +146,13 @@ class MainActivity : Activity() {
         "actuator" to "Actuator Test", "abs" to "ABS", "ai" to "AI salah", "products" to "Products", "report" to "Report")
 
     private fun show(s: Screen) {
+        try { showInner(s) } catch (e: Throwable) {
+            Crash.save(this, e, "screen $s")
+            Crash.take(this)?.let { showCrash(it) }
+        }
+    }
+
+    private fun showInner(s: Screen) {
         stopLive()
         // must be logged in for everything after language choice
         if (s != Screen.SPLASH && s != Screen.LANG && s != Screen.LOGIN && (!Auth.loggedIn(this) || Auth.needsCheck(this))) { screen = Screen.LOGIN; buildLogin(); return }
@@ -996,10 +1034,10 @@ class MainActivity : Activity() {
     private fun doConnect(connector: () -> Boolean) {
         connectInfo?.text = "Connecting…"; connectInfo?.setTextColor(T.yellow)
         io.execute {
-            val ok = connector()
-            val inited = if (ok) obd.initEngine() else false
-            if (ok) ui.post { connectInfo?.text = "Detecting VIN / ECUs…" }
-            if (ok && inited) obd.autoDetect()
+            val ok = try { connector() } catch (e: Exception) { Crash.save(this, e, "connect"); false }
+            val inited = if (ok) (try { obd.initEngine() } catch (e: Exception) { Crash.save(this, e, "initEngine"); false }) else false
+            if (ok) ui.post { connectInfo?.text = Lang.tr("Detecting VIN / ECUs…") }
+            if (ok && inited) try { obd.autoDetect() } catch (e: Exception) { Crash.save(this, e, "autoDetect") }
             ui.post {
                 if (ok) {
                     obd.adapterName = "ELM327"
