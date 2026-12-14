@@ -44,4 +44,14 @@ class LangTest {
         val missing = db.values.flatMap { listOf(it.name) + it.causes + it.checks }.distinct().filter { Lang.tr(it) == it && it.any { c -> c.isLowerCase() } }
         assertTrue("untranslated: $missing", missing.isEmpty())
     }
+
+    /** Android ICU rejects a bare "{" or "}" in a regex (the v3.0.0 crash). Every brace must be escaped. */
+    @Test fun allPatternsAreIcuSafe() {
+        val bare = Regex("(?<!\\\\)[{}]")
+        for (c in listOf("en", "hi")) for ((rx, _) in Lang.compile(map(c))) {
+            val p = rx.pattern.replace("\\\\\\\\", "")
+            assertTrue("unescaped brace in ${rx.pattern}", !bare.containsMatchIn(p))
+        }
+        assertEquals("a\\{0\\}\\.", Lang.quote("a{0}."))
+    }
 }

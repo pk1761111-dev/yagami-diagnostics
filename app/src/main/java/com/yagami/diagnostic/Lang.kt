@@ -40,15 +40,22 @@ object Lang {
         return best?.second ?: emptyMap()
     }
 
+    // Android's ICU regex needs "}" escaped too ("\\{\\d}" crashes there), so every brace is escaped.
+    private val PH = Regex("\\{\\d\\}")
+    private val PH_GROUP = Regex("\\{(\\d)\\}")
+
+    /** Escapes regex metacharacters one by one (works the same on the JVM and on Android ICU). */
+    fun quote(s: String): String = buildString { for (c in s) { if (c in "\\^$.|?*+()[]{}/-") append('\\'); append(c) } }
+
     fun compile(m: Map<String, String>): List<Pair<Regex, String>> =
         m.filterKeys { it.contains("{0}") }.entries
-            .sortedByDescending { it.key.replace(Regex("\\{\\d}"), "").length }
+            .sortedByDescending { it.key.replace(PH, "").length }
             .map { (k, v) ->
-                val rx = k.split(Regex("\\{\\d}")).joinToString("(.+?)") { Regex.escape(it) }
+                val rx = k.split(PH).joinToString("(.+?)") { quote(it) }
                 Regex("^$rx$", RegexOption.DOT_MATCHES_ALL) to (k to v)
             }.map { (rx, kv) ->
                 // remember the placeholder order of the key
-                val order = Regex("\\{(\\d)}").findAll(kv.first).map { it.groupValues[1].toInt() }.toList()
+                val order = PH_GROUP.findAll(kv.first).map { it.groupValues[1].toInt() }.toList()
                 rx to (order.joinToString(",") + "|" + kv.second)
             }
 
