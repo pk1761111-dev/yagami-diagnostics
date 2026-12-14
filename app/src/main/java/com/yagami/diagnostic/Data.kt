@@ -16,6 +16,11 @@ object Data {
         "Royal Enfield|Himalayan 411" to ("re_himalayan_411.jpg" to 18447626L),
         "Royal Enfield|Interceptor 650" to ("re_interceptor_650.jpg" to 20567446L),
         "Royal Enfield|Continental GT 650" to ("re_continental_gt_650.jpg" to 22845783L),
+        "Royal Enfield|Bullet 350" to ("re_bullet_350.jpg" to 18699398L),
+        "Royal Enfield|Hunter 350" to ("re_hunter_350.jpg" to 17944592L),
+        "Royal Enfield|Meteor 350" to ("re_meteor_350.jpg" to 22845706L),
+        "KTM|RC 125" to ("ktm_rc_125.jpg" to 11738089L),
+        "Yamaha|R15 V3" to ("yamaha_r15_v3.jpg" to 13031473L),
         "KTM|Duke 390" to ("ktm_duke_390.jpg" to 36838994L),
         "Kawasaki|Ninja 300" to ("kawasaki_ninja_300.jpg" to 36429142L),
         "Yezdi|Scrambler" to ("yezdi_scrambler.jpg" to 14690872L)
