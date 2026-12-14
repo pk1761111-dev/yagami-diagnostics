@@ -136,3 +136,36 @@ object Images {
         return BitmapFactory.decodeFile(f.path, BitmapFactory.Options().apply { inSampleSize = s })
     }
 }
+
+/**
+ * Company icons for the vehicle-select screens, from the owner's "YAGAMI Brand Icons" Google Sheet (Brand, Image).
+ * The app ships no company logos; whatever image the owner puts in the sheet is shown, otherwise the coloured badge.
+ */
+object BrandIcons {
+    const val DEFAULT_URL = "https://docs.google.com/spreadsheets/d/1ezQ10HrPZ8TrVZr-YJyUVZQl9eos0wBub3aoX4v2bus/export?format=csv"
+    @Volatile var map: Map<String, String> = emptyMap(); private set
+    private fun cache(ctx: Context) = File(ctx.filesDir, "brand_icons.csv")
+
+    fun parse(text: String): Map<String, String> {
+        val rows = Csv.parse(text); if (rows.isEmpty()) return emptyMap()
+        val head = rows[0].map { it.trim().lowercase() }
+        val ib = head.indexOfFirst { it.startsWith("brand") || it.startsWith("company") }
+        val ii = head.indexOfFirst { it.startsWith("image") || it.startsWith("logo") || it.startsWith("photo") }
+        if (ib < 0 || ii < 0) return emptyMap()
+        return rows.drop(1).mapNotNull { r ->
+            val b = r.getOrNull(ib)?.trim().orEmpty(); val u = r.getOrNull(ii)?.trim().orEmpty()
+            if (b.isNotEmpty() && u.startsWith("http")) b.lowercase() to u else null
+        }.toMap()
+    }
+
+    fun init(ctx: Context) { try { val f = cache(ctx); if (f.exists()) map = parse(f.readText()) } catch (e: Exception) {} }
+
+    fun refresh(ctx: Context) {
+        try {
+            val (code, body) = Net.get(DEFAULT_URL)
+            if (code == 200 && !body.trimStart().startsWith("<")) { cache(ctx).writeText(body); map = parse(body) }
+        } catch (e: Exception) {}
+    }
+
+    fun url(brand: String): String? = map[brand.lowercase()]
+}

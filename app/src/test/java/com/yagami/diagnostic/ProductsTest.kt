@@ -32,4 +32,9 @@ class ProductsTest {
     @Test fun driveLinkToDirect() =
         assertEquals("https://drive.google.com/uc?export=view&id=1AbCdEfGhIjKlMnOp",
             ProductDb.directImage("https://drive.google.com/file/d/1AbCdEfGhIjKlMnOp/view?usp=sharing"))
+
+    @Test fun brandIconSheet() {
+        val m = BrandIcons.parse("Brand,Image\nTVS,https://x.in/tvs.png\nBajaj,\nHero,not a link\n")
+        assertEquals(mapOf("tvs" to "https://x.in/tvs.png"), m)
+    }
 }

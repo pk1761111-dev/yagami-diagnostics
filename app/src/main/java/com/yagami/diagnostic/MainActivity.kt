@@ -71,6 +71,7 @@ class MainActivity : Activity() {
         Crash.safe(this, "Lang.load", Unit) { Lang.load(this) }
         Crash.safe(this, "DtcDb.init", Unit) { DtcDb.init(this) }
         Crash.safe(this, "ProductDb.init", Unit) { ProductDb.init(this) }
+        Crash.safe(this, "BrandIcons.init", Unit) { BrandIcons.init(this) }
         Crash.safe(this, "Push", Unit) { Push.channel(this); Push.subscribe(this, brand) }
         Crash.safe(this, "notification permission", Unit) { askNotificationPermission() }
         val crash = Crash.take(this)
@@ -491,6 +492,7 @@ class MainActivity : Activity() {
             OnlineConfig.refreshRemote(this)
             Lang.refresh(this)
             if (ProductDb.url(this).isNotBlank()) ProductDb.refresh(this)
+            BrandIcons.refresh(this)
             val (u, _) = Updater.check(this, appVersion())
             ui.post { updateInfo = u; if (screen == Screen.DASHBOARD) buildDashboard() }
         }
@@ -676,6 +678,24 @@ class MainActivity : Activity() {
         })
     }
 
+    /** Vehicle-select icon: the owner's image from the Brand Icons sheet if set, else the coloured badge. */
+    private fun brandIcon(b: String, sizeDp: Int): View {
+        val style = Data.brandStyle[b] ?: ("#7A8594" to b.take(2).uppercase())
+        val f = FrameLayout(this)
+        f.addView(BrandBadge(this, style.second, style.first), FrameLayout.LayoutParams(-1, -1))
+        BrandIcons.url(b)?.let { u ->
+            val iv = android.widget.ImageView(this).apply {
+                scaleType = android.widget.ImageView.ScaleType.FIT_CENTER
+                background = rounded(Color.WHITE, dpf(sizeDp * 0.28f)); clipToOutline = true
+                setPadding(dp(3), dp(3), dp(3), dp(3)); visibility = View.INVISIBLE
+            }
+            f.addView(iv, FrameLayout.LayoutParams(-1, -1))
+            Images.load(this, u, iv, dp(sizeDp * 2))
+            iv.viewTreeObserver.addOnDrawListener { if (iv.drawable != null && iv.visibility != View.VISIBLE) iv.post { iv.visibility = View.VISIBLE } }
+        }
+        return f
+    }
+
     private fun buildCompany() {
         val (root, body) = shell(detailBar("Step 1 of 3", "Select Company"), null)
         body.addView(steps(0), lp(-1, -2))
@@ -699,7 +719,7 @@ class MainActivity : Activity() {
                         animate().scaleX(0.94f).scaleY(0.94f).setDuration(90).withEndAction { navigate(Screen.VEHICLE) }.start()
                     }
                 }
-                t.addView(BrandBadge(this, style.second, style.first), lp(dp(42), dp(42)))
+                t.addView(brandIcon(b, 48), lp(dp(48), dp(48)))
                 t.addView(tv(b, 12.5f, if (selected) T.yellow else T.white, true).apply { gravity = Gravity.CENTER; setPadding(0, dp(8), 0, 0); maxLines = 1 }, lp(-2, -2))
                 t.addView(tv("${Data.brands[b].orEmpty().size} models", 10.5f, T.muted).apply { gravity = Gravity.CENTER; setPadding(0, dp(2), 0, 0) }, lp(-2, -2))
                 t as View
@@ -717,7 +737,7 @@ class MainActivity : Activity() {
         body.addView(steps(1), lp(-1, -2))
         val style = Data.brandStyle[b] ?: ("#7A8594" to b.take(2).uppercase())
         val chip = row().apply { setPadding(dp(14), dp(12), dp(14), dp(12)); background = vgradient(dpf(16f), alpha(T.yellow, 30), T.card).apply { setStroke(dp(1), alpha(T.yellow, 80)) } }
-        chip.addView(BrandBadge(this, style.second, style.first), lp(dp(36), dp(36)).apply { marginEnd = dp(12) })
+        chip.addView(brandIcon(b, 40), lp(dp(40), dp(40)).apply { marginEnd = dp(12) })
         val cc = col()
         cc.addView(tv(b, 17f, T.white, true))
         cc.addView(tv("${Data.brands[b].orEmpty().size} models · apna model chunein", 12f, T.muted).apply { setPadding(0, dp(3), 0, 0) })
@@ -764,7 +784,7 @@ class MainActivity : Activity() {
         c.addView(logo, lp(dp(84), dp(84)))
         logo.animate().rotationBy(360f).setDuration(1400).start()
         val style = Data.brandStyle[b] ?: ("#7A8594" to b.take(2).uppercase())
-        c.addView(BrandBadge(this, style.second, style.first), lp(dp(46), dp(46)).apply { topMargin = dp(18) })
+        c.addView(brandIcon(b, 56), lp(dp(56), dp(56)).apply { topMargin = dp(18) })
         c.addView(tv(m, 22f, T.white, true).apply { gravity = Gravity.CENTER; setPadding(0, dp(10), 0, 0) }, lp(-1, -2))
         c.addView(tv(b, 13f, T.muted).apply { gravity = Gravity.CENTER; setPadding(0, dp(4), 0, dp(18)) }, lp(-1, -2))
         val bar = FrameLayout(this).apply { background = rounded(T.cardHi, dpf(3f)) }
