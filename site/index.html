@@ -1,0 +1,38 @@
+<!DOCTYPE html><html lang="hi"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>YAGAMI Diagnostics — Bike Scanner App</title>
+<meta name="description" content="YAGAMI Diagnostics: ELM327 se bike ke fault codes padho, live data, freeze frame aur turant salah. Free Android app.">
+<meta name="theme-color" content="#0A0A0B">
+<style>
+:root{--bg:#0A0A0B;--s1:#121214;--s2:#1A1A1D;--line:#2A2A2F;--t:#F4F3EE;--m:#8E8D95;--y:#FFD60A;--y2:#FFB800}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--t);font:16px system-ui,-apple-system,"Segoe UI",Roboto,"Noto Sans",sans-serif}
+header{display:flex;align-items:center;gap:12px;padding:14px 18px;border-bottom:1px solid #FFD60A22}
+.brand{color:var(--y);font-weight:800;letter-spacing:.2em;font-size:18px}.sub{color:var(--m);font-size:9.5px;letter-spacing:.25em;font-weight:700;margin-top:3px}
+main{max-width:560px;margin:auto;padding:20px 16px 40px}
+.hero{background:linear-gradient(180deg,#FFD60A22,var(--s1));border:1px solid #FFD60A66;border-radius:20px;padding:22px}
+h1{font-size:26px;margin:0 0 8px}.muted{color:var(--m)}
+.btn{display:block;text-align:center;text-decoration:none;font-weight:800;border-radius:14px;padding:15px;margin-top:14px;font-size:16px}
+.primary{background:linear-gradient(180deg,var(--y),var(--y2));color:#0A0A0B;box-shadow:0 6px 24px #FFD60A40}
+.ghost{background:var(--s2);color:var(--t);border:1px solid var(--line)}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:16px}
+.f{background:var(--s1);border:1px solid var(--line);border-radius:16px;padding:14px;border-bottom:3px solid var(--c)}
+.f b{display:block;color:var(--c);margin-bottom:4px}.f span{color:var(--m);font-size:13px}
+ol{color:var(--m);padding-left:20px;line-height:1.7}footer{color:var(--m);text-align:center;font-size:12px;padding:20px}
+</style></head><body>
+<header><svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="#FFD60A" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"><path d="M12 2.5 20.2 7.25v9.5L12 21.5l-8.2-4.75v-9.5z"/><path d="M8.5 8.5 12 12.2l3.5-3.7M12 12.2v4.3"/></svg>
+<div><div class="brand">YAGAMI</div><div class="sub">AI DIAGNOSTICS</div></div></header>
+<main>
+<div class="hero"><h1>Bike ka scanner, aapke phone mein</h1>
+<div class="muted">ELM327 adapter lagao aur fault codes padho. Live data, freeze frame aur turant salah, sab free. 9 bhashaon mein.</div>
+<a class="btn primary" id="dl" href="/app/YAGAMI-Diagnostics.apk">⇩ Android App Download <span id="ver"></span></a>
+<a class="btn ghost" href="/web/">🌐 Web version kholo (bina app ke)</a></div>
+<div class="grid">
+<div class="f" style="--c:#FFD60A"><b>All ECU Scan</b><span>Engine, ABS ke codes</span></div>
+<div class="f" style="--c:#30D158"><b>Live Data</b><span>RPM, temp, graph</span></div>
+<div class="f" style="--c:#40C8E0"><b>Freeze Frame</b><span>Fault ke waqt ki halat</span></div>
+<div class="f" style="--c:#FF9F0A"><b>Turant Salah</b><span>Kaaran + jaanch, offline</span></div></div>
+<h3>Install kaise karein</h3>
+<ol><li>Upar ke peele button se APK download karo.</li><li>Phone pucche to "Is source se install allow karo" on karo.</li><li>Install karke app kholo, bhasha chuno, bike chuno.</li><li>ELM327 Bluetooth se pair karo → Connect.</li></ol>
+</main><footer>YAGAMI · We Give Best Quality Connector</footer>
+<script>
+fetch('/app/version.json').then(r=>r.json()).then(v=>{document.getElementById('ver').textContent='v'+v.version;if(v.apk_url)document.getElementById('dl').href=v.apk_url}).catch(()=>{});
+</script></body></html>

@@ -800,6 +800,14 @@
 "Ignition coil {0} circuit": "इग्निशन कॉइल {0} सर्किट",
 "O2 sensor heater resistance": "O2 सेंसर हीटर रेज़िस्टेंस",
 "O2 sensor circuit": "O2 सेंसर सर्किट",
-"O2 sensor heater circuit": "O2 सेंसर हीटर सर्किट"
+"O2 sensor heater circuit": "O2 सेंसर हीटर सर्किट",
+"Fault codes daalo, turant salah pao.": "फ़ॉल्ट कोड डालें, तुरंत सलाह पाएँ।",
+"Turant salah": "तुरंत सलाह",
+"Android App Download": "Android ऐप डाउनलोड",
+"Scan reports": "स्कैन रिपोर्ट",
+"Band karo": "बंद करें",
+"Chalu karo": "चालू करें",
+"Chalu ✓ · har scan ki report YAGAMI server par jaati hai (bike, codes, battery; naam/number nahi)": "चालू ✓ · हर स्कैन की रिपोर्ट YAGAMI सर्वर पर जाती है (बाइक, कोड, बैटरी; नाम/नंबर नहीं)",
+"Band hai · scan reports server par nahi ja rahi": "बंद है · स्कैन रिपोर्ट सर्वर पर नहीं जा रही"
 }
 }

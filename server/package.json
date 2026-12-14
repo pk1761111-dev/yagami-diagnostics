@@ -1,0 +1,10 @@
+{
+  "name": "yagami-diagnostics-server",
+  "version": "1.0.0",
+  "private": true,
+  "description": "YAGAMI Diagnostics API: scan reports, admin dashboard, products proxy",
+  "main": "index.js",
+  "engines": { "node": ">=20" },
+  "scripts": { "start": "node index.js", "test": "node test.js" },
+  "dependencies": { "pg": "^8.13.1" }
+}

@@ -456,6 +456,14 @@
 "{0}.  {1}": "{0}.  {1}",
 "•  {0}": "•  {0}",
 "{0}: {1}": "{0}: {1}",
-"{0} · {1}": "{0} · {1}"
+"{0} · {1}": "{0} · {1}",
+"Fault codes daalo, turant salah pao.": "Enter fault codes, get quick advice.",
+"Turant salah": "Quick advice",
+"Android App Download": "Android App Download",
+"Scan reports": "Scan reports",
+"Band karo": "Turn off",
+"Chalu karo": "Turn on",
+"Chalu ✓ · har scan ki report YAGAMI server par jaati hai (bike, codes, battery; naam/number nahi)": "On ✓ · every scan report goes to the YAGAMI server (bike, codes, battery; no name/number)",
+"Band hai · scan reports server par nahi ja rahi": "Off · scan reports are not sent to the server"
 }
 }

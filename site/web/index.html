@@ -1,0 +1,48 @@
+<!DOCTYPE html><html lang="hi"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>YAGAMI Diagnostics — Web</title><meta name="theme-color" content="#0A0A0B">
+<style>
+:root{--bg:#0A0A0B;--bg2:#0E0E10;--s1:#121214;--s2:#1A1A1D;--s3:#232327;--line:#2A2A2F;--t:#F4F3EE;--m:#8E8D95;--y:#FFD60A;--y2:#FFB800;--r:#FF453A;--o:#FF9F0A;--g:#30D158;--b:#4DA3FF;--p:#BF5AF2}
+*{box-sizing:border-box}html,body{margin:0;background:var(--bg);color:var(--t);font:15px system-ui,-apple-system,"Segoe UI",Roboto,"Noto Sans",sans-serif}
+header{display:flex;align-items:center;gap:12px;padding:12px 16px;border-bottom:1px solid #FFD60A22;position:sticky;top:0;background:var(--bg);z-index:5}
+.brand{color:var(--y);font-weight:800;letter-spacing:.2em;font-size:17px}.sub{color:var(--m);font-size:9px;letter-spacing:.25em;font-weight:700;margin-top:3px}
+select{background:var(--s2);color:var(--t);border:1px solid var(--line);border-radius:999px;padding:6px 10px;margin-left:auto;font-weight:700}
+main{max-width:640px;margin:auto;padding:14px 16px 110px}
+h1{font-size:23px;margin:4px 0 4px}.muted{color:var(--m)}
+input,textarea{width:100%;background:var(--s2);color:var(--t);border:1px solid var(--line);border-radius:12px;padding:13px;font:inherit}
+.btn{display:block;width:100%;border:0;border-radius:12px;padding:14px;font-weight:800;font-size:15px;margin-top:10px;cursor:pointer}
+.primary{background:linear-gradient(180deg,var(--y),var(--y2));color:#0A0A0B}
+.card{background:var(--s1);border:1px solid var(--line);border-radius:16px;padding:14px;margin-top:10px}
+.edge{border-left:4px solid var(--c,var(--r))}.lbl{font-size:11px;letter-spacing:.12em;font-weight:700;color:var(--m);text-transform:uppercase;margin:8px 0 4px}
+.code{font-family:ui-monospace,monospace;font-weight:800;font-size:17px}.kind{color:var(--c,var(--r));font-size:11px;font-weight:800;letter-spacing:.1em}
+.banner{display:flex;gap:10px;border:1px solid #FF453A80;background:#FF453A18;border-radius:14px;padding:12px;margin-top:10px}
+.tag{background:var(--r);color:#fff;border-radius:6px;padding:2px 7px;font-size:11px;font-weight:800;height:fit-content}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:10px}.prod{padding:0;overflow:hidden}.prod img{width:100%;height:120px;object-fit:cover;background:var(--s2);display:block}
+.prod div{padding:10px 12px}.price{color:var(--y);font-weight:800;margin-top:4px}
+nav{position:fixed;bottom:0;left:0;right:0;background:var(--bg2);border-top:1px solid var(--line);display:flex;justify-content:center}
+nav button{flex:1;max-width:160px;background:none;border:0;color:var(--m);font-weight:700;padding:10px 0 14px;font-size:12px;position:relative;cursor:pointer}
+nav button .i{font-size:20px;display:block}nav button.on{color:var(--y)}nav button.on::before{content:"";position:absolute;top:0;left:50%;width:26px;height:3px;margin-left:-13px;background:var(--y);border-radius:3px}
+ol,ul{margin:4px 0;padding-left:22px;line-height:1.55}.hide{display:none}
+</style></head><body>
+<header><svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="#FFD60A" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"><path d="M12 2.5 20.2 7.25v9.5L12 21.5l-8.2-4.75v-9.5z"/><path d="M8.5 8.5 12 12.2l3.5-3.7M12 12.2v4.3"/></svg>
+<div><div class="brand">YAGAMI</div><div class="sub" data-t="AI DIAGNOSTICS">AI DIAGNOSTICS</div></div>
+<select id="lang"></select></header>
+<main>
+<section id="tab-salah">
+<h1 data-t="AI salah">AI salah</h1><div class="muted" data-t="Fault codes daalo, turant salah pao.">Fault codes daalo, turant salah pao.</div>
+<div class="card"><div class="lbl" data-t="Fault codes">Fault codes</div><input id="codes" placeholder="P0501, P0053" autocapitalize="characters">
+<div class="lbl" data-t="Battery">Battery</div><input id="batt" placeholder="12.4V" inputmode="decimal">
+<button class="btn primary" id="go" data-t="Turant salah">Turant salah</button></div>
+<div id="advice"></div>
+<a class="btn" style="background:var(--s2);color:var(--t);text-align:center;text-decoration:none;border:1px solid var(--line)" href="/" data-t="Android App Download">Android App Download</a>
+</section>
+<section id="tab-codes" class="hide">
+<h1 data-t="Fault Codes">Fault Codes</h1><input id="q" placeholder="P0133 / O2 / speed…" style="margin-top:10px"><div id="list"></div>
+</section>
+<section id="tab-products" class="hide">
+<h1 data-t="Products">Products</h1><div id="plist" class="grid"></div><div id="pmsg" class="muted" style="margin-top:10px"></div>
+</section>
+</main>
+<nav><button class="on" data-tab="salah"><span class="i">✦</span><span data-t="AI salah">AI salah</span></button>
+<button data-tab="codes"><span class="i">⌕</span><span data-t="Codes">Codes</span></button>
+<button data-tab="products"><span class="i">🛍</span><span data-t="Products">Products</span></button></nav>
+<script src="app.js"></script></body></html>

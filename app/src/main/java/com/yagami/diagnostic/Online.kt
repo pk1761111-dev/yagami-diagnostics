@@ -45,6 +45,8 @@ object Net {
 /** Where the online files live. Your public GitHub repo; change in Connect → Online settings. */
 object OnlineConfig {
     const val DEFAULT_REPO = "pk1761111-dev/yagami-diagnostics"
+    const val SITE = "https://yagami-diagnostics.onrender.com"          // download page + web version
+    const val API = "https://yagami-diagnostics-api.onrender.com"       // scan reports
     fun repo(ctx: Context): String = ctx.getSharedPreferences("yagami", Context.MODE_PRIVATE).getString("repo", DEFAULT_REPO) ?: DEFAULT_REPO
     fun dbUrl(ctx: Context) = "https://raw.githubusercontent.com/${repo(ctx)}/main/dtc/dtc_codes.json"
     fun releaseUrl(ctx: Context) = "https://api.github.com/repos/${repo(ctx)}/releases/latest"
@@ -196,7 +198,24 @@ object Updater {
         return false
     }
 
-    fun check(ctx: Context, localVersion: String): Pair<UpdateInfo?, String> = try {
+    /** Website fallback: SITE/app/version.json = {"version":"2.9.0","apk_url":"…"} */
+    fun checkSite(localVersion: String): UpdateInfo? = try {
+        val (code, body) = Net.get(OnlineConfig.SITE + "/app/version.json", timeoutMs = 20000)
+        if (code != 200) null else {
+            val o = JSONObject(body); val v = o.optString("version")
+            val apk = o.optString("apk_url").ifBlank { OnlineConfig.SITE + "/app/YAGAMI-Diagnostics.apk" }
+            if (newer(v, localVersion)) UpdateInfo(v, apk, OnlineConfig.SITE, "") else null
+        }
+    } catch (e: Exception) { null }
+
+    fun check(ctx: Context, localVersion: String): Pair<UpdateInfo?, String> {
+        val gh = checkGithub(ctx, localVersion)
+        if (gh.first != null) return gh
+        val site = checkSite(localVersion)
+        return if (site != null) site to "Naya version ${site.version} available hai." else gh
+    }
+
+    private fun checkGithub(ctx: Context, localVersion: String): Pair<UpdateInfo?, String> = try {
         val (code, body) = Net.get(OnlineConfig.releaseUrl(ctx), mapOf("Accept" to "application/vnd.github+json"))
         when {
             code == 404 -> null to "Abhi tak koi release nahi bani."
@@ -216,4 +235,18 @@ object Updater {
             }
         }
     } catch (e: Exception) { null to "Internet se nahi mila: ${e.message ?: e.javaClass.simpleName}" }
+}
+
+/** Sends a finished scan to the YAGAMI server (owner's dashboard). No name, phone or full VIN. */
+object Reports {
+    fun send(ctx: Context, brand: String?, model: String?, vin: String?, protocol: String, battery: String,
+             appVersion: String, codes: List<Triple<String, String, String>>): Boolean = try {
+        val arr = JSONArray()
+        codes.forEach { (c, k, e) -> arr.put(JSONObject().put("code", c).put("kind", k).put("ecu", e)) }
+        val body = JSONObject().put("device", OnlineConfig.deviceId(ctx)).put("brand", brand ?: "").put("model", model ?: "")
+            .put("vin", vin ?: "").put("protocol", protocol).put("battery", battery).put("app_version", appVersion)
+            .put("lang", Lang.code).put("codes", arr)
+        // free server may be asleep: allow a slow first answer
+        Net.postJson(OnlineConfig.API + "/api/reports", body.toString(), emptyMap(), timeoutMs = 75000).first == 200
+    } catch (e: Exception) { false }
 }

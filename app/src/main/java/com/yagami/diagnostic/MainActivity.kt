@@ -989,6 +989,12 @@ class MainActivity : Activity() {
         pr.addView(prRow)
         body.addView(pr, lp(-1, -2).apply { bottomMargin = dp(10) })
 
+        val rp = sectionCard("Scan reports")
+        val on = prefs().getBoolean("send_reports", true)
+        rp.addView(tv(if (on) "Chalu ✓ · har scan ki report YAGAMI server par jaati hai (bike, codes, battery; naam/number nahi)" else "Band hai · scan reports server par nahi ja rahi", 12.5f, if (on) T.green else T.muted, true))
+        rp.addView(outline(if (on) "Band karo" else "Chalu karo") { prefs().edit().putBoolean("send_reports", !on).apply(); show(Screen.CONNECT) }, lp(-1, dp(44)).apply { topMargin = dp(10) })
+        body.addView(rp, lp(-1, -2).apply { bottomMargin = dp(10) })
+
         val nt = sectionCard("Notifications")
         val pushOk = Push.available(this)
         nt.addView(tv(when {
@@ -1385,6 +1391,11 @@ class MainActivity : Activity() {
                 obd.readPending(addr).forEach { c -> if (one.none { it.first == c }) one.add(c to "Pending") }
                 obd.readPermanent(addr).forEach { c -> if (one.none { it.first == c }) one.add(c to "Permanent") }
                 res[label] = one
+            }
+            if (prefs().getBoolean("send_reports", true)) {
+                val flat = res.flatMap { (ecu, l) -> l.map { Triple(it.first, it.second, ecu) } }
+                val b = brand; val m = model; val v = obd.vin; val p = obd.protocol; val bt = lastBattery; val av = appVersion()
+                net.execute { Reports.send(this, b, m, v, p, bt, av, flat) }
             }
             ui.post {
                 scanning = false

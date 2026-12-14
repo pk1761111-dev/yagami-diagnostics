@@ -12,3 +12,8 @@
 # signing key: keep out of git
 *.jks
 *.keystore
+
+# server / site build output
+server/node_modules/
+site/public/
+!site/app/*.apk
