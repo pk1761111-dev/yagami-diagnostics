@@ -698,53 +698,53 @@ class MainActivity : Activity() {
 
     private fun modelsLabel(n: Int) = if (n == 1) "1 model" else "$n models"
 
-    /** Professional company card: number + name, company icon, bike picture (owner's photo or original drawing). */
-    private fun brandCard(b: String, number: Int): View {
+    /** Company card: only the company's logo (from the owner's Brand Icons sheet) or its badge, name and model count. */
+    private fun brandCard(b: String): View {
         val style = Data.brandStyle[b] ?: ("#7A8594" to b.take(2).uppercase())
         val color = Color.parseColor(style.first)
         val selected = b == brand
         val card = col().apply {
-            setPadding(dp(12), dp(12), dp(12), dp(10))
+            gravity = Gravity.CENTER_HORIZONTAL
+            setPadding(dp(8), dp(14), dp(8), dp(12))
             background = ripple(if (selected) vgradient(dpf(18f), alpha(T.yellow, 34), T.card).apply { setStroke(dp(2), T.yellow) }
-                else vgradient(dpf(18f), alpha(color, 30), T.card).apply { setStroke(dp(1), alpha(color, 70)) }, dpf(18f))
-            isClickable = true; clipToOutline = true
+                else vgradient(dpf(18f), alpha(color, 26), T.card).apply { setStroke(dp(1), alpha(color, 70)) }, dpf(18f))
+            isClickable = true
             setOnClickListener {
                 if (brand != b) model = null
                 brand = b; pickQuery = ""
                 animate().scaleX(0.95f).scaleY(0.95f).setDuration(90).withEndAction { navigate(Screen.VEHICLE) }.start()
             }
         }
-        val head = row()
-        head.addView(tv(number.toString(), 12f, Color.WHITE, true).apply {
-            gravity = Gravity.CENTER; background = rounded(color, dpf(6f))
-        }, lp(dp(22), dp(22)).apply { marginEnd = dp(8) })
-        head.addView(tv(b, if (b.length > 12) 12.5f else 15f, if (selected) T.yellow else T.white, true).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END }, lp(0, -2, 1f))
-        head.addView(brandIcon(b, 30), lp(dp(30), dp(30)))
-        card.addView(head, lp(-1, -2))
-        val pic = FrameLayout(this).apply { background = rounded(alpha(Color.WHITE, 8), dpf(12f)); clipToOutline = true }
-        pic.addView(BikeArtView(this, color), FrameLayout.LayoutParams(-1, -1).apply { setMargins(dp(6), dp(6), dp(6), dp(6)) })
-        val sheetPhoto = BrandIcons.bike(b)
-        if (sheetPhoto != null) {
-            val iv = android.widget.ImageView(this).apply { scaleType = android.widget.ImageView.ScaleType.CENTER_CROP; visibility = View.INVISIBLE }
-            pic.addView(iv, FrameLayout.LayoutParams(-1, -1))
-            Images.load(this, sheetPhoto, iv, dp(240))
-            iv.viewTreeObserver.addOnDrawListener { if (iv.drawable != null && iv.visibility != View.VISIBLE) iv.post { iv.visibility = View.VISIBLE } }
-        } else bundledBikePhoto(b)?.let { bmp ->
-            pic.addView(android.widget.ImageView(this).apply { scaleType = android.widget.ImageView.ScaleType.CENTER_CROP; setImageBitmap(bmp) }, FrameLayout.LayoutParams(-1, -1))
-        }
-        card.addView(pic, lp(-1, dp(84)).apply { topMargin = dp(10) })
-        val foot = row().apply { setPadding(0, dp(8), 0, 0) }
-        foot.addView(tv(modelsLabel(Data.brands[b].orEmpty().size), 12f, T.muted, true), lp(0, -2, 1f))
-        foot.addView(tv("›", 18f, if (selected) T.yellow else T.muted, true), lp(-2, -2))
-        card.addView(foot, lp(-1, -2))
+        card.addView(brandIcon(b, 56), lp(dp(56), dp(56)))
+        card.addView(tv(b, if (b.length > 10) 12f else 13.5f, if (selected) T.yellow else T.white, true).apply {
+            gravity = Gravity.CENTER; maxLines = 2; setPadding(0, dp(8), 0, 0)
+        }, lp(-1, -2))
+        card.addView(tv(modelsLabel(Data.brands[b].orEmpty().size), 11f, T.muted).apply { gravity = Gravity.CENTER; setPadding(0, dp(2), 0, 0) }, lp(-1, -2))
         return card
     }
 
-    /** Free-licence photos bundled in assets/bikes (see Data.photoCredits). */
-    private val bikePhotoCache = HashMap<String, android.graphics.Bitmap?>()
-    private fun bundledBikePhoto(b: String): android.graphics.Bitmap? = bikePhotoCache.getOrPut(b) {
-        val name = Data.photoCredits[b]?.first ?: return@getOrPut null
-        try { assets.open("bikes/$name").use { android.graphics.BitmapFactory.decodeStream(it) } } catch (e: Exception) { null }
+    /** Photo of one model: the owner's sheet link (Bike column, row named after the model) wins, else a bundled free photo. */
+    private val modelPhotoCache = HashMap<String, android.graphics.Bitmap?>()
+    private fun bundledModelPhoto(b: String, m: String): android.graphics.Bitmap? = modelPhotoCache.getOrPut("$b|$m") {
+        val name = Data.modelPhotos["$b|$m"]?.first ?: return@getOrPut null
+        try { assets.open("models/$name").use { android.graphics.BitmapFactory.decodeStream(it) } } catch (e: Exception) { null }
+    }
+    private fun modelThumb(b: String, m: String, color: Int): View {
+        val pic = FrameLayout(this).apply { background = rounded(alpha(Color.WHITE, 8), dpf(10f)); clipToOutline = true }
+        val sheet = BrandIcons.bike(m) ?: BrandIcons.bike("$b $m")
+        val bundled = if (sheet == null) bundledModelPhoto(b, m) else null
+        if (sheet == null && bundled == null) {
+            pic.addView(BikeArtView(this, color), FrameLayout.LayoutParams(-1, -1).apply { setMargins(dp(4), dp(4), dp(4), dp(4)) })
+        } else if (bundled != null) {
+            pic.addView(android.widget.ImageView(this).apply { scaleType = android.widget.ImageView.ScaleType.CENTER_CROP; setImageBitmap(bundled) }, FrameLayout.LayoutParams(-1, -1))
+        } else {
+            pic.addView(BikeArtView(this, color), FrameLayout.LayoutParams(-1, -1).apply { setMargins(dp(4), dp(4), dp(4), dp(4)) })
+            val iv = android.widget.ImageView(this).apply { scaleType = android.widget.ImageView.ScaleType.CENTER_CROP; visibility = View.INVISIBLE }
+            pic.addView(iv, FrameLayout.LayoutParams(-1, -1))
+            Images.load(this, sheet!!, iv, dp(200))
+            iv.viewTreeObserver.addOnDrawListener { if (iv.drawable != null && iv.visibility != View.VISIBLE) iv.post { iv.visibility = View.VISIBLE } }
+        }
+        return pic
     }
 
     private fun buildCompany() {
@@ -756,13 +756,10 @@ class MainActivity : Activity() {
             gridBox.removeAllViews()
             val list = Data.brands.keys.filter { b -> q.isBlank() || b.contains(q, true) || Data.brands[b].orEmpty().any { it.contains(q, true) } }
             if (list.isEmpty()) { gridBox.addView(tv("Kuch nahi mila. 'Others' chunein.", 13f, T.muted), lp(-1, -2)); return }
-            grid(gridBox, 2, list.mapIndexed { idx, b -> brandCard(b, idx + 1) as View })
+            grid(gridBox, 3, list.map { b -> brandCard(b) as View })
         }
         body.addView(searchBox("Company ya model dhoondo (Pulsar, Activa…)") { fill(it) }, lp(-1, dp(48)).apply { bottomMargin = dp(12) })
         body.addView(gridBox, lp(-1, -2))
-        val credits = Data.photoCredits.entries.joinToString("\n") { (b, v) -> "$b: ${v.second}" }
-        body.addView(tv("Photo credits", 12f, T.muted, true).apply { setPadding(0, dp(18), 0, dp(4)) }, lp(-1, -2))
-        body.addView(tv(credits, 11f, T.muted), lp(-1, -2))
         fill(pickQuery)
         setContentView(root)
     }
@@ -772,11 +769,6 @@ class MainActivity : Activity() {
         val (root, body) = shell(detailBar("Step 2 of 3", b), null)
         body.addView(steps(1), lp(-1, -2))
         val style = Data.brandStyle[b] ?: ("#7A8594" to b.take(2).uppercase())
-        bundledBikePhoto(b)?.let { bmp ->
-            val banner = FrameLayout(this).apply { background = rounded(T.card, dpf(16f)); clipToOutline = true }
-            banner.addView(android.widget.ImageView(this).apply { scaleType = android.widget.ImageView.ScaleType.CENTER_CROP; setImageBitmap(bmp) }, FrameLayout.LayoutParams(-1, -1))
-            body.addView(banner, lp(-1, dp(150)).apply { bottomMargin = dp(12) })
-        }
         val chip = row().apply { setPadding(dp(14), dp(12), dp(14), dp(12)); background = vgradient(dpf(16f), alpha(T.yellow, 30), T.card).apply { setStroke(dp(1), alpha(T.yellow, 80)) } }
         chip.addView(brandIcon(b, 40), lp(dp(40), dp(40)).apply { marginEnd = dp(12) })
         val cc = col()
@@ -792,7 +784,7 @@ class MainActivity : Activity() {
             for (m in models) {
                 val selected = m == model
                 val rrow = row().apply {
-                    setPadding(dp(14), dp(14), dp(14), dp(14))
+                    setPadding(dp(8), dp(8), dp(14), dp(8)); gravity = Gravity.CENTER_VERTICAL
                     background = ripple(rounded(if (selected) alpha(T.yellow, 26) else T.card, dpf(14f), if (selected) T.yellow else T.stroke, dp(1)), dpf(14f))
                     isClickable = true
                     setOnClickListener {
@@ -802,7 +794,7 @@ class MainActivity : Activity() {
                         animate().scaleX(0.97f).scaleY(0.97f).setDuration(90).withEndAction { show(Screen.READY) }.start()
                     }
                 }
-                rrow.addView(IconView(this, "bike", if (selected) T.yellow else T.muted), lp(dp(22), dp(22)).apply { marginEnd = dp(12) })
+                rrow.addView(modelThumb(b, m, Color.parseColor(style.first)), lp(dp(96), dp(60)).apply { marginEnd = dp(12) })
                 rrow.addView(tv(m, 15f, if (selected) T.yellow else T.white, true), lp(0, -2, 1f))
                 rrow.addView(tv(if (selected) "✓" else "›", 18f, if (selected) T.yellow else T.muted, true), lp(-2, -2))
                 listBox.addView(rrow, lp(-1, -2).apply { bottomMargin = dp(8) })
@@ -810,6 +802,11 @@ class MainActivity : Activity() {
         }
         body.addView(searchBox("Model dhoondo") { fill(it) }, lp(-1, dp(48)).apply { bottomMargin = dp(12) })
         body.addView(listBox, lp(-1, -2))
+        val credits = Data.brands[b].orEmpty().mapNotNull { m -> Data.modelPhotos["$b|$m"]?.let { "$m: Pexels photo ${it.second}" } }
+        if (credits.isNotEmpty()) {
+            body.addView(tv("Photo credits (Pexels License, free)", 11f, T.muted, true).apply { setPadding(0, dp(14), 0, dp(2)) }, lp(-1, -2))
+            body.addView(tv(credits.joinToString("\n"), 10.5f, T.muted), lp(-1, -2))
+        }
         fill(pickQuery)
         setContentView(root)
     }

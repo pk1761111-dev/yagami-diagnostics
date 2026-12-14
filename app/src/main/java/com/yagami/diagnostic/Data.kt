@@ -4,20 +4,21 @@ package com.yagami.diagnostic
 object Data {
 
     // brand -> (accent colour hex, two-letter monogram)
-    /** Bundled bike photos (assets/bikes) — all free under the Pexels License. Brand -> (file, credit). */
-    val photoCredits: Map<String, Pair<String, String>> = linkedMapOf(
-        "TVS" to ("tvs.jpg" to "Pexels photo 12801272 (Pexels License)"),
-        "Bajaj" to ("bajaj.jpg" to "Pexels photo 10327107 (Pexels License)"),
-        "Hero" to ("hero.jpg" to "Pexels photo 15408973 (Pexels License)"),
-        "Honda" to ("honda.jpg" to "Pexels photo 16871614 (Pexels License)"),
-        "Yamaha" to ("yamaha.jpg" to "Pexels photo 572468 (Pexels License)"),
-        "Suzuki" to ("suzuki.jpg" to "Pexels photo 34963599 (Pexels License)"),
-        "Royal Enfield" to ("royal_enfield.jpg" to "Pexels photo 5661487 (Pexels License)"),
-        "KTM" to ("ktm.jpg" to "Pexels photo 36838994 (Pexels License)"),
-        "Kawasaki" to ("kawasaki.jpg" to "Pexels photo 36429142 (Pexels License)"),
-        "Jawa" to ("jawa.jpg" to "Pexels photo 12350402 (Pexels License)"),
-        "Yezdi" to ("yezdi.jpg" to "Pexels photo 14690872 (Pexels License)"),
-        "Harley-Davidson" to ("harley_davidson.jpg" to "Pexels photo 13599891 (Pexels License)")
+    /** Bundled model photos (assets/models) — free under the Pexels License. "Brand|Model" -> (file, Pexels photo id). */
+    val modelPhotos: Map<String, Pair<String, Long>> = linkedMapOf(
+        "TVS|Apache RR 310" to ("tvs_apache_rr_310.jpg" to 12801272L),
+        "Bajaj|Pulsar NS200" to ("bajaj_pulsar_ns200.jpg" to 10327107L),
+        "Bajaj|Dominar 400" to ("bajaj_dominar_400.jpg" to 11192307L),
+        "Hero|Splendor Plus" to ("hero_splendor_plus.jpg" to 15408973L),
+        "Yamaha|MT-15" to ("yamaha_mt15.jpg" to 7432232L),
+        "Suzuki|Gixxer SF 150" to ("suzuki_gixxer_sf_150.jpg" to 14753052L),
+        "Royal Enfield|Classic 350" to ("re_classic_350.jpg" to 5661487L),
+        "Royal Enfield|Himalayan 411" to ("re_himalayan_411.jpg" to 18447626L),
+        "Royal Enfield|Interceptor 650" to ("re_interceptor_650.jpg" to 20567446L),
+        "Royal Enfield|Continental GT 650" to ("re_continental_gt_650.jpg" to 22845783L),
+        "KTM|Duke 390" to ("ktm_duke_390.jpg" to 36838994L),
+        "Kawasaki|Ninja 300" to ("kawasaki_ninja_300.jpg" to 36429142L),
+        "Yezdi|Scrambler" to ("yezdi_scrambler.jpg" to 14690872L)
     )
 
     val brandStyle: Map<String, Pair<String, String>> = linkedMapOf(
