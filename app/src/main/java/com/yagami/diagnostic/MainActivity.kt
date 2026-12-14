@@ -696,6 +696,47 @@ class MainActivity : Activity() {
         return f
     }
 
+    private fun modelsLabel(n: Int) = if (n == 1) "1 model" else "$n models"
+
+    /** Professional company card: number + name, company icon, bike picture (owner's photo or original drawing). */
+    private fun brandCard(b: String, number: Int): View {
+        val style = Data.brandStyle[b] ?: ("#7A8594" to b.take(2).uppercase())
+        val color = Color.parseColor(style.first)
+        val selected = b == brand
+        val card = col().apply {
+            setPadding(dp(12), dp(12), dp(12), dp(10))
+            background = ripple(if (selected) vgradient(dpf(18f), alpha(T.yellow, 34), T.card).apply { setStroke(dp(2), T.yellow) }
+                else vgradient(dpf(18f), alpha(color, 30), T.card).apply { setStroke(dp(1), alpha(color, 70)) }, dpf(18f))
+            isClickable = true; clipToOutline = true
+            setOnClickListener {
+                if (brand != b) model = null
+                brand = b; pickQuery = ""
+                animate().scaleX(0.95f).scaleY(0.95f).setDuration(90).withEndAction { navigate(Screen.VEHICLE) }.start()
+            }
+        }
+        val head = row()
+        head.addView(tv(number.toString(), 12f, Color.WHITE, true).apply {
+            gravity = Gravity.CENTER; background = rounded(color, dpf(6f))
+        }, lp(dp(22), dp(22)).apply { marginEnd = dp(8) })
+        head.addView(tv(b, if (b.length > 12) 12.5f else 15f, if (selected) T.yellow else T.white, true).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END }, lp(0, -2, 1f))
+        head.addView(brandIcon(b, 30), lp(dp(30), dp(30)))
+        card.addView(head, lp(-1, -2))
+        val pic = FrameLayout(this).apply { background = rounded(alpha(Color.WHITE, 8), dpf(12f)); clipToOutline = true }
+        pic.addView(BikeArtView(this, color), FrameLayout.LayoutParams(-1, -1).apply { setMargins(dp(6), dp(6), dp(6), dp(6)) })
+        BrandIcons.bike(b)?.let { u ->
+            val iv = android.widget.ImageView(this).apply { scaleType = android.widget.ImageView.ScaleType.CENTER_CROP; visibility = View.INVISIBLE }
+            pic.addView(iv, FrameLayout.LayoutParams(-1, -1))
+            Images.load(this, u, iv, dp(240))
+            iv.viewTreeObserver.addOnDrawListener { if (iv.drawable != null && iv.visibility != View.VISIBLE) iv.post { iv.visibility = View.VISIBLE } }
+        }
+        card.addView(pic, lp(-1, dp(84)).apply { topMargin = dp(10) })
+        val foot = row().apply { setPadding(0, dp(8), 0, 0) }
+        foot.addView(tv(modelsLabel(Data.brands[b].orEmpty().size), 12f, T.muted, true), lp(0, -2, 1f))
+        foot.addView(tv("›", 18f, if (selected) T.yellow else T.muted, true), lp(-2, -2))
+        card.addView(foot, lp(-1, -2))
+        return card
+    }
+
     private fun buildCompany() {
         val (root, body) = shell(detailBar("Step 1 of 3", "Select Company"), null)
         body.addView(steps(0), lp(-1, -2))
@@ -705,25 +746,7 @@ class MainActivity : Activity() {
             gridBox.removeAllViews()
             val list = Data.brands.keys.filter { b -> q.isBlank() || b.contains(q, true) || Data.brands[b].orEmpty().any { it.contains(q, true) } }
             if (list.isEmpty()) { gridBox.addView(tv("Kuch nahi mila. 'Others' chunein.", 13f, T.muted), lp(-1, -2)); return }
-            grid(gridBox, 3, list.map { b ->
-                val style = Data.brandStyle[b] ?: ("#7A8594" to b.take(2).uppercase())
-                val selected = b == brand
-                val t = col().apply {
-                    gravity = Gravity.CENTER_HORIZONTAL; setPadding(dp(8), dp(14), dp(8), dp(12))
-                    background = ripple(if (selected) vgradient(dpf(16f), alpha(T.yellow, 34), T.card).apply { setStroke(dp(1), T.yellow) }
-                        else rounded(T.card, dpf(16f), T.stroke, dp(1)), dpf(16f))
-                    isClickable = true
-                    setOnClickListener {
-                        if (brand != b) model = null
-                        brand = b; pickQuery = ""
-                        animate().scaleX(0.94f).scaleY(0.94f).setDuration(90).withEndAction { navigate(Screen.VEHICLE) }.start()
-                    }
-                }
-                t.addView(brandIcon(b, 48), lp(dp(48), dp(48)))
-                t.addView(tv(b, 12.5f, if (selected) T.yellow else T.white, true).apply { gravity = Gravity.CENTER; setPadding(0, dp(8), 0, 0); maxLines = 1 }, lp(-2, -2))
-                t.addView(tv("${Data.brands[b].orEmpty().size} models", 10.5f, T.muted).apply { gravity = Gravity.CENTER; setPadding(0, dp(2), 0, 0) }, lp(-2, -2))
-                t as View
-            })
+            grid(gridBox, 2, list.mapIndexed { idx, b -> brandCard(b, idx + 1) as View })
         }
         body.addView(searchBox("Company ya model dhoondo (Pulsar, Activa…)") { fill(it) }, lp(-1, dp(48)).apply { bottomMargin = dp(12) })
         body.addView(gridBox, lp(-1, -2))
@@ -740,7 +763,7 @@ class MainActivity : Activity() {
         chip.addView(brandIcon(b, 40), lp(dp(40), dp(40)).apply { marginEnd = dp(12) })
         val cc = col()
         cc.addView(tv(b, 17f, T.white, true))
-        cc.addView(tv("${Data.brands[b].orEmpty().size} models · apna model chunein", 12f, T.muted).apply { setPadding(0, dp(3), 0, 0) })
+        cc.addView(tv("${modelsLabel(Data.brands[b].orEmpty().size)} · apna model chunein", 12f, T.muted).apply { setPadding(0, dp(3), 0, 0) })
         chip.addView(cc, lp(0, -2, 1f))
         body.addView(chip, lp(-1, -2).apply { bottomMargin = dp(12) })
         val listBox = col()

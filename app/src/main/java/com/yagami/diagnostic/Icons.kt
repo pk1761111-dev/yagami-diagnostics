@@ -2,6 +2,9 @@ package com.yagami.diagnostic
 
 import android.content.Context
 import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.LinearGradient
+import android.graphics.Shader
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RectF
@@ -105,4 +108,64 @@ class RingView(context: Context) : View(context) {
         c.drawText(value, s / 2f, s / 2f + s * 0.04f, big)
         c.drawText(caption, s / 2f, s / 2f + s * 0.2f, small)
     }
+}
+
+/** Original side-view motorcycle drawing (generic, no real model), tank and fairing tinted with the brand colour. */
+class BikeArtView(context: Context, private val tint: Int) : View(context) {
+    private val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND }
+    private val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+
+    override fun onDraw(c: Canvas) {
+        // drawn on a 120 x 64 grid, centred and scaled to fit
+        val s = minOf(width / 120f, height / 64f)
+        c.save(); c.translate((width - 120 * s) / 2f, (height - 64 * s) / 2f); c.scale(s, s)
+        // ground shadow
+        fill.color = alpha(Color.BLACK, 90); c.drawOval(RectF(14f, 58f, 106f, 63f), fill)
+        // wheels
+        stroke.color = Color.parseColor("#2C2C31"); stroke.strokeWidth = 6f
+        c.drawCircle(26f, 46f, 13f, stroke); c.drawCircle(94f, 46f, 13f, stroke)
+        stroke.color = Color.parseColor("#8E8D95"); stroke.strokeWidth = 1.6f
+        c.drawCircle(26f, 46f, 7f, stroke); c.drawCircle(94f, 46f, 7f, stroke)
+        fill.color = Color.parseColor("#C9C8CF"); c.drawCircle(26f, 46f, 2.4f, fill); c.drawCircle(94f, 46f, 2.4f, fill)
+        // swingarm + fork
+        stroke.color = Color.parseColor("#5A5A62"); stroke.strokeWidth = 3f
+        c.drawLine(26f, 46f, 52f, 38f, stroke); c.drawLine(94f, 46f, 84f, 18f, stroke)
+        // engine block
+        fill.color = Color.parseColor("#3A3A40")
+        c.drawRoundRect(RectF(46f, 32f, 70f, 48f), 3f, 3f, fill)
+        stroke.color = Color.parseColor("#6A6A72"); stroke.strokeWidth = 1.2f
+        for (k in 0 until 4) c.drawLine(49f, 35f + k * 3.2f, 67f, 35f + k * 3.2f, stroke)
+        // exhaust
+        stroke.color = Color.parseColor("#B8B7BE"); stroke.strokeWidth = 3.2f
+        val ex = Path().apply { moveTo(56f, 47f); quadTo(48f, 54f, 30f, 52f) }
+        c.drawPath(ex, stroke)
+        // frame
+        stroke.color = Color.parseColor("#4A4A52"); stroke.strokeWidth = 2.6f
+        c.drawLine(52f, 38f, 82f, 22f, stroke)
+        // tank + fairing (brand colour)
+        val shade = LinearGradient(0f, 14f, 0f, 36f, tint, darker(tint), Shader.TileMode.CLAMP)
+        fill.shader = shade
+        val tank = Path().apply {
+            moveTo(50f, 26f); cubicTo(54f, 16f, 70f, 14f, 80f, 18f); lineTo(84f, 22f); lineTo(76f, 31f); cubicTo(66f, 33f, 56f, 33f, 50f, 30f); close()
+        }
+        c.drawPath(tank, fill)
+        val nose = Path().apply { moveTo(84f, 16f); cubicTo(92f, 18f, 98f, 24f, 99f, 30f); lineTo(88f, 30f); lineTo(82f, 22f); close() }
+        c.drawPath(nose, fill)
+        val tail = Path().apply { moveTo(48f, 27f); lineTo(22f, 22f); lineTo(20f, 25f); lineTo(46f, 32f); close() }
+        c.drawPath(tail, fill)
+        fill.shader = null
+        // seat
+        fill.color = Color.parseColor("#1B1B1F")
+        c.drawRoundRect(RectF(30f, 20f, 52f, 26f), 3f, 3f, fill)
+        // tank highlight
+        stroke.color = alpha(Color.WHITE, 120); stroke.strokeWidth = 1.4f
+        c.drawLine(58f, 20f, 74f, 18f, stroke)
+        // handlebar + headlight + mirror
+        stroke.color = Color.parseColor("#2C2C31"); stroke.strokeWidth = 2.4f
+        c.drawLine(80f, 13f, 88f, 11f, stroke)
+        fill.color = Color.parseColor("#FFE8A3"); c.drawOval(RectF(96f, 23f, 101f, 28f), fill)
+        c.restore()
+    }
+
+    private fun darker(c: Int): Int = Color.rgb((Color.red(c) * 0.55f).toInt(), (Color.green(c) * 0.55f).toInt(), (Color.blue(c) * 0.55f).toInt())
 }
