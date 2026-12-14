@@ -29,7 +29,7 @@ import java.util.concurrent.Executors
 
 class MainActivity : Activity() {
 
-    private enum class Screen { SPLASH, COMPANY, VEHICLE, DASHBOARD, CONNECT, SCAN, LIVE, CLEAR_DTC, FREEZE, ECU_INFO, ACTUATOR, ABS, REPORT, CODE, AI, READY, PRODUCTS, PRODUCT, LANG }
+    private enum class Screen { SPLASH, COMPANY, VEHICLE, DASHBOARD, CONNECT, SCAN, LIVE, CLEAR_DTC, FREEZE, ECU_INFO, ACTUATOR, ABS, REPORT, CODE, AI, READY, PRODUCTS, PRODUCT, LANG, LOGIN }
     private enum class Tab { HOME, SCAN, LIVE, REPORT, CONNECT, PRODUCTS }
 
     private val obd = Obd()
@@ -73,6 +73,11 @@ class MainActivity : Activity() {
         Push.channel(this)
         Push.subscribe(this, brand)
         askNotificationPermission()
+        if (Auth.loggedIn(this)) net.execute {
+            val code = Auth.refresh(this)
+            ui.post { if ((code == 401 || code == 403) && screen != Screen.LOGIN && screen != Screen.SPLASH && screen != Screen.LANG) show(Screen.LOGIN)
+                      else if (code == 200 && screen == Screen.DASHBOARD) buildDashboard() }
+        }
         val fromPush = intent?.getStringExtra("screen")
         show(Screen.SPLASH)
         if (fromPush != null) ui.postDelayed({ openFromPush(fromPush) }, 1500)
@@ -104,8 +109,16 @@ class MainActivity : Activity() {
         show(target)
     }
 
+    private val featureOf = mapOf(Screen.SCAN to "scan", Screen.LIVE to "live", Screen.FREEZE to "freeze", Screen.ECU_INFO to "ecu_info",
+        Screen.ACTUATOR to "actuator", Screen.ABS to "abs", Screen.AI to "ai", Screen.PRODUCTS to "products", Screen.PRODUCT to "products", Screen.REPORT to "report")
+    private val featureName = mapOf("scan" to "All ECU Scan", "live" to "Live Data", "freeze" to "Freeze Frame", "ecu_info" to "ECU Info",
+        "actuator" to "Actuator Test", "abs" to "ABS", "ai" to "AI salah", "products" to "Products", "report" to "Report")
+
     private fun show(s: Screen) {
         stopLive()
+        // must be logged in for everything after language choice
+        if (s != Screen.SPLASH && s != Screen.LANG && s != Screen.LOGIN && (!Auth.loggedIn(this) || Auth.needsCheck(this))) { screen = Screen.LOGIN; buildLogin(); return }
+        featureOf[s]?.let { f -> if (!Auth.allowed(this, f)) { screen = s; buildPro(f); return } }
         screen = s
         when (s) {
             Screen.SPLASH -> buildSplash()
@@ -127,6 +140,7 @@ class MainActivity : Activity() {
             Screen.PRODUCTS -> buildProducts()
             Screen.PRODUCT -> buildProduct()
             Screen.LANG -> buildLang()
+            Screen.LOGIN -> buildLogin()
         }
     }
 
@@ -490,12 +504,84 @@ class MainActivity : Activity() {
         ui.postDelayed({
             if (screen == Screen.SPLASH) {
                 backStack.clear()
-                if (!Lang.chosen(this)) show(Screen.LANG) else show(Screen.DASHBOARD)   // first launch: pick language
+                if (!Lang.chosen(this)) show(Screen.LANG) else show(Screen.DASHBOARD)   // first launch: pick language, then login
             }
         }, 1400)
     }
 
     // ================= Select Company / Vehicle =================
+
+    // ================= Login =================
+
+    private var registerMode = false
+
+    private fun buildLogin() {
+        screen = Screen.LOGIN
+        val (root, body) = shell(appBar(), null)
+        body.addView(tv(if (registerMode) "Naya account banayein" else "Login karein", 24f, T.white, true), lp(-1, -2))
+        body.addView(tv("YAGAMI Diagnostics use karne ke liye login zaroori hai.", 13f, T.muted).apply { setPadding(0, dp(6), 0, dp(14)) }, lp(-1, -2))
+        body.addView(segmented(listOf("Login", "Register"), if (registerMode) 1 else 0) { registerMode = it == 1; buildLogin() }, lp(-2, -2).apply { bottomMargin = dp(14) })
+        Auth.takeMessage(this)?.let { body.addView(banner("INFO", it, T.red), lp(-1, -2).apply { bottomMargin = dp(12) }) }
+        val c = card()
+        val name = field("").apply { hint = Lang.tr("Aapka naam"); inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_FLAG_CAP_WORDS }
+        val phone = field("").apply { hint = Lang.tr("Mobile number"); inputType = android.text.InputType.TYPE_CLASS_PHONE }
+        val pass = field("").apply { hint = Lang.tr("Password (kam se kam 6 akshar)"); inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD }
+        if (registerMode) c.addView(name, lp(-1, dp(50)).apply { bottomMargin = dp(10) })
+        c.addView(phone, lp(-1, dp(50)).apply { bottomMargin = dp(10) })
+        c.addView(pass, lp(-1, dp(50)))
+        val status = tv("", 13f, T.muted).apply { setPadding(dp(2), dp(10), 0, 0) }
+        val go = primary(if (registerMode) "Account banao" else "Login") {}
+        go.setOnClickListener {
+            val n = name.text.toString().trim(); val ph = phone.text.toString().trim(); val pw = pass.text.toString()
+            if (registerMode && n.length < 2) { toast("Apna naam likhein."); return@setOnClickListener }
+            if (ph.filter { it.isDigit() }.length < 10) { toast("Sahi 10 digit mobile number likhein."); return@setOnClickListener }
+            if (pw.length < 6) { toast("Password kam se kam 6 akshar ka ho."); return@setOnClickListener }
+            go.isEnabled = false; go.alpha = 0.6f
+            status.text = Lang.tr("Ho raha hai…"); status.setTextColor(T.yellow)
+            val slow = Runnable { if (screen == Screen.LOGIN && !go.isEnabled) status.text = Lang.tr("Server jag raha hai, pehli baar 1 minute lag sakta hai…") }
+            ui.postDelayed(slow, 6000)
+            net.execute {
+                val (ok, msg) = if (registerMode) Auth.register(this, n, ph, pw) else Auth.login(this, ph, pw)
+                ui.post {
+                    ui.removeCallbacks(slow)
+                    go.isEnabled = true; go.alpha = 1f
+                    if (ok) { toast("✓ Swagat hai, " + Auth.name(this)); backStack.clear(); show(Screen.DASHBOARD) }
+                    else { status.text = Lang.tr(msg); status.setTextColor(T.red) }
+                }
+            }
+        }
+        c.addView(go, lp(-1, dp(52)).apply { topMargin = dp(14) })
+        c.addView(status, lp(-1, -2))
+        body.addView(c, lp(-1, -2))
+        body.addView(tv("Aapka mobile number sirf login ke liye hai. Password surakshit (hash) roop mein save hota hai.", 11.5f, T.muted).apply { setPadding(dp(2), dp(12), dp(2), 0) }, lp(-1, -2))
+        body.addView(footerBrand(), lp(-1, -2))
+        setContentView(root)
+    }
+
+    /** Shown instead of a screen whose feature is Pro-only (when the owner turns the paywall on). */
+    private fun buildPro(feature: String) {
+        val (root, body) = shell(detailBar("Pro", featureName[feature] ?: feature, "PRO", T.orange), Tab.HOME)
+        val c = card().apply { gravity = Gravity.CENTER_HORIZONTAL; background = vgradient(dpf(18f), alpha(T.orange, 34), T.card).apply { setStroke(dp(1), alpha(T.orange, 110)) } }
+        c.addView(tv("★", 40f, T.orange, true).apply { gravity = Gravity.CENTER }, lp(-2, -2))
+        c.addView(tv("Ye feature Pro plan mein hai", 19f, T.white, true).apply { gravity = Gravity.CENTER; setPadding(0, dp(8), 0, 0) }, lp(-1, -2))
+        Auth.priceText(this).takeIf { it.isNotBlank() }?.let { c.addView(tv(it, 22f, T.yellow, true).apply { gravity = Gravity.CENTER; setPadding(0, dp(10), 0, 0) }, lp(-1, -2)) }
+        c.addView(tv("Pro lene ke liye YAGAMI se WhatsApp par baat karein. Upgrade hote hi app mein apne-aap khul jayega.", 13f, T.muted).apply { gravity = Gravity.CENTER; setPadding(dp(6), dp(10), dp(6), 0) }, lp(-1, -2))
+        body.addView(c, lp(-1, -2).apply { bottomMargin = dp(14) })
+        val wa = Auth.upgradeWhatsapp(this).filter { it.isDigit() }
+        if (wa.isNotBlank()) body.addView(tv("WhatsApp par Pro lo", 15.5f, Color.WHITE, true).apply {
+            gravity = Gravity.CENTER; isClickable = true
+            background = ripple(rounded(Color.parseColor("#1FAE54"), dpf(12f)), dpf(12f))
+            setOnClickListener {
+                val num = if (wa.length == 10) "91$wa" else wa
+                val msg = "Namaste YAGAMI, mujhe Diagnostics Pro chahiye.\nNaam: ${Auth.name(this@MainActivity)}\nMobile: ${Auth.phone(this@MainActivity)}"
+                openUrl("https://wa.me/$num?text=" + java.net.URLEncoder.encode(msg, "UTF-8"))
+            }
+        }, lp(-1, dp(52)).apply { bottomMargin = dp(10) })
+        body.addView(ghost("↻ Check karo") {
+            net.execute { Auth.refresh(this); ui.post { show(screen) } }
+        }, lp(-1, dp(48)))
+        setContentView(root)
+    }
 
     // ================= Language =================
 
@@ -870,8 +956,11 @@ class MainActivity : Activity() {
 
     private fun fillBonded(list: LinearLayout) {
         if (Build.VERSION.SDK_INT >= 31 && checkSelfPermission(android.Manifest.permission.BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED) {
-            requestPermissions(arrayOf(android.Manifest.permission.BLUETOOTH_CONNECT), 1)
+            if (!askedBtPermission) { askedBtPermission = true; requestPermissions(arrayOf(android.Manifest.permission.BLUETOOTH_CONNECT), 1) }
             list.addView(tv("Bluetooth permission needed — allow and reopen.", 12.5f, T.muted), lp(-1, -2))
+            list.addView(outline("Permission do") {
+                try { startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, android.net.Uri.parse("package:$packageName"))) } catch (e: Exception) {}
+            }, lp(-1, dp(44)).apply { topMargin = dp(8) })
             return
         }
         val adapter = BluetoothAdapter.getDefaultAdapter()
@@ -929,6 +1018,19 @@ class MainActivity : Activity() {
     /** Online settings: code database, app update, AI key, GitHub repo. */
     private fun addOnlineSettings(body: LinearLayout) {
         body.addView(sectionHead("Online"), lp(-1, -2))
+
+        val acc = sectionCard("Account")
+        acc.addView(row().apply {
+            addView(col().apply {
+                addView(tv(Auth.name(this@MainActivity).ifBlank { "—" }, 16f, T.white, true))
+                addView(tv(Auth.phone(this@MainActivity), 12.5f, T.muted).apply { setPadding(0, dp(3), 0, 0) })
+            }, lp(0, -2, 1f))
+            addView(badge(if (Auth.plan(this@MainActivity) == "pro") "PRO" else "Free", if (Auth.plan(this@MainActivity) == "pro") T.orange else T.green), lp(-2, -2))
+        })
+        acc.addView(outline("Logout") {
+            net.execute { Auth.logout(this); ui.post { backStack.clear(); show(Screen.LOGIN) } }
+        }, lp(-1, dp(44)).apply { topMargin = dp(12) })
+        body.addView(acc, lp(-1, -2).apply { bottomMargin = dp(10) })
 
         val db = sectionCard("Fault code database")
         val dbInfo = tv("${DtcDb.size} codes · v${DtcDb.version} · ${DtcDb.source}", 13f, T.white, true)
@@ -1803,6 +1905,9 @@ class MainActivity : Activity() {
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
-        if (screen == Screen.CONNECT) show(Screen.CONNECT)
+        // rebuild only when granted, otherwise a denied ("don't ask again") answer would loop
+        if (requestCode == 1 && screen == Screen.CONNECT && grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED) show(Screen.CONNECT)
     }
+
+    private var askedBtPermission = false
 }

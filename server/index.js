@@ -5,6 +5,7 @@
 //  GET  /admin/reports.csv  export
 const http = require('http');
 const { Pool } = require('pg');
+const crypto = require('crypto');
 
 const PORT = process.env.PORT || 10000;
 const ADMIN_USER = process.env.ADMIN_USER || 'yagami';
@@ -12,7 +13,9 @@ const ADMIN_PASS = process.env.ADMIN_PASS || '';
 const SHEET_URL = process.env.PRODUCTS_URL ||
   'https://docs.google.com/spreadsheets/d/1ueCaltQ9WVP4FaT219AL40yueLH_bFPijYBwsIhPL7w/export?format=csv';
 
-const pool = process.env.DATABASE_URL ? new Pool({ connectionString: process.env.DATABASE_URL, ssl: { rejectUnauthorized: false }, max: 3 }) : null;
+const DB_URL = process.env.DATABASE_URL || '';
+const pool = DB_URL ? new Pool({ connectionString: DB_URL, ssl: /sslmode=require/.test(DB_URL) ? { rejectUnauthorized: false } : false,
+  max: parseInt(process.env.PG_POOL_MAX || '3', 10) }) : null;
 
 async function initDb() {
   if (!pool) return;
@@ -20,6 +23,71 @@ async function initDb() {
     id BIGSERIAL PRIMARY KEY, created_at TIMESTAMPTZ NOT NULL DEFAULT now(), device TEXT NOT NULL,
     brand TEXT, model TEXT, vin_tail TEXT, protocol TEXT, battery TEXT, app_version TEXT, lang TEXT,
     code_count INT NOT NULL DEFAULT 0, codes JSONB NOT NULL DEFAULT '[]'::jsonb)`);
+  await pool.query(`ALTER TABLE reports ADD COLUMN IF NOT EXISTS user_id BIGINT`);
+  await pool.query(`CREATE TABLE IF NOT EXISTS users (
+    id BIGSERIAL PRIMARY KEY, created_at TIMESTAMPTZ NOT NULL DEFAULT now(), name TEXT NOT NULL, phone TEXT NOT NULL UNIQUE,
+    pass_hash TEXT NOT NULL, plan TEXT NOT NULL DEFAULT 'free', pro_until TIMESTAMPTZ, blocked BOOLEAN NOT NULL DEFAULT false,
+    last_seen TIMESTAMPTZ)`);
+  await pool.query(`CREATE TABLE IF NOT EXISTS sessions (
+    token_hash TEXT PRIMARY KEY, user_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(), expires_at TIMESTAMPTZ NOT NULL, device TEXT)`);
+  await pool.query(`CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value JSONB NOT NULL)`);
+}
+
+// ---------- accounts ----------
+const FEATURES = ['scan', 'live', 'freeze', 'ecu_info', 'actuator', 'abs', 'ai', 'products', 'report'];
+const FEATURE_NAMES = { scan: 'All ECU Scan', live: 'Live Data', freeze: 'Freeze Frame', ecu_info: 'ECU Info', actuator: 'Actuator Test',
+  abs: 'ABS', ai: 'AI salah', products: 'Products', report: 'Report share' };
+const DEFAULT_PAYWALL = { enabled: false, pro_features: [], price_text: '', upgrade_whatsapp: '' };
+
+function hashPass(pw) {
+  const salt = crypto.randomBytes(16);
+  const h = crypto.scryptSync(pw, salt, 32, { N: 16384, r: 8, p: 1 });
+  return 'scrypt$' + salt.toString('hex') + '$' + h.toString('hex');
+}
+function checkPass(pw, stored) {
+  const [, salt, h] = String(stored).split('$');
+  if (!salt || !h) return false;
+  const got = crypto.scryptSync(pw, Buffer.from(salt, 'hex'), 32, { N: 16384, r: 8, p: 1 });
+  return crypto.timingSafeEqual(got, Buffer.from(h, 'hex'));
+}
+const sha = t => crypto.createHash('sha256').update(t).digest('hex');
+function normPhone(p) {
+  let d = String(p || '').replace(/\D/g, '');
+  if (d.length === 12 && d.startsWith('91')) d = d.slice(2);
+  if (d.length === 11 && d.startsWith('0')) d = d.slice(1);
+  return /^[6-9]\d{9}$/.test(d) ? d : null;
+}
+async function paywall() {
+  const { rows } = await pool.query(`SELECT value FROM settings WHERE key='paywall'`);
+  return { ...DEFAULT_PAYWALL, ...(rows[0]?.value || {}) };
+}
+async function userFromReq(req) {
+  const h = req.headers.authorization || '';
+  if (!h.startsWith('Bearer ')) return null;
+  const { rows } = await pool.query(
+    `SELECT u.* FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash=$1 AND s.expires_at > now()`, [sha(h.slice(7).trim())]);
+  return rows[0] || null;
+}
+async function newSession(userId, device) {
+  const token = crypto.randomBytes(32).toString('hex');
+  await pool.query(`INSERT INTO sessions (token_hash,user_id,expires_at,device) VALUES ($1,$2,now()+interval '365 days',$3)`,
+    [sha(token), userId, String(device || '').slice(0, 64)]);
+  return token;
+}
+function isPro(u) { return u.plan === 'pro' && (!u.pro_until || new Date(u.pro_until) > new Date()); }
+async function mePayload(u) {
+  const pw = await paywall();
+  const pro = isPro(u);
+  const features = Object.fromEntries(FEATURES.map(f => [f, !pw.enabled || pro || !pw.pro_features.includes(f)]));
+  return { ok: true, user: { id: u.id, name: u.name, phone: u.phone, plan: pro ? 'pro' : 'free', pro_until: u.pro_until },
+    features, paywall: { enabled: pw.enabled, price_text: pw.price_text, upgrade_whatsapp: pw.upgrade_whatsapp } };
+}
+// login attempts: 10 per 15 min per IP+phone
+const tries = new Map();
+function tooManyTries(key) {
+  const now = Date.now(), t = (tries.get(key) || []).filter(x => now - x < 15 * 60e3);
+  t.push(now); tries.set(key, t); return t.length > 10;
 }
 
 // ---------- helpers ----------
@@ -102,10 +170,16 @@ function authed(req) {
   const [u, p] = Buffer.from(h.slice(6), 'base64').toString().split(':');
   return u === ADMIN_USER && p === ADMIN_PASS;
 }
+function csrfToken() { return crypto.createHmac('sha256', ADMIN_PASS || 'x').update('yagami-admin-' + new Date().toISOString().slice(0, 10)).digest('hex').slice(0, 32); }
 function askAuth(res) { send(res, 401, 'Login required', 'text/plain', { 'WWW-Authenticate': 'Basic realm="YAGAMI Admin"' }); }
 
 async function adminPage() {
   const q = s => pool.query(s).then(r => r.rows);
+  const pw = await paywall();
+  const users = await q(`SELECT id, created_at, name, phone, plan, pro_until, blocked, last_seen,
+     (SELECT count(*)::int FROM reports r WHERE r.user_id = u.id) scans FROM users u ORDER BY id DESC LIMIT 300`);
+  const [[ucount]] = await Promise.all([q(`SELECT count(*)::int n, count(*) FILTER (WHERE plan='pro')::int pro FROM users`)]);
+  const csrf = csrfToken();
   const [[tot], top, bikes, recent] = await Promise.all([
     q(`SELECT count(*)::int n, count(DISTINCT device)::int devices, coalesce(sum(code_count),0)::int codes,
          count(*) FILTER (WHERE created_at > now() - interval '24 hours')::int today FROM reports`),
@@ -131,7 +205,20 @@ th{color:var(--m);font-size:11px;letter-spacing:.08em;text-transform:uppercase}.
 .two{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:12px}a{color:var(--y)}
 </style></head><body><header><div><div class="b">YAGAMI</div><div class="s">DIAGNOSTICS ADMIN</div></div>
 <div style="margin-left:auto"><a href="/admin/reports.csv">⇩ CSV</a></div></header><main>
-<div class="grid">${card('Total scans', tot.n, '#FFD60A')}${card('Phones', tot.devices, '#4DA3FF')}${card('Fault codes', tot.codes, '#FF453A')}${card('Last 24 h', tot.today, '#30D158')}</div>
+<div class="grid">${card('Total scans', tot.n, '#FFD60A')}${card('Phones', tot.devices, '#4DA3FF')}${card('Fault codes', tot.codes, '#FF453A')}${card('Last 24 h', tot.today, '#30D158')}${card('Users', ucount.n, '#BF5AF2')}${card('Pro users', ucount.pro, '#FF9F0A')}</div>
+<h2>Paid plan (paywall)</h2><div class="card" style="padding:14px"><form method="post" action="/admin/paywall">
+<input type="hidden" name="csrf" value="${csrf}">
+<label style="display:block;margin-bottom:10px"><input type="checkbox" name="enabled" ${pw.enabled ? 'checked' : ''}> <b>Paywall chalu</b> <span style="color:var(--m)">(band = sab kuch sabke liye free)</span></label>
+<div style="color:var(--m);font-size:13px;margin-bottom:6px">Ye features sirf Pro users ke liye:</div>
+${FEATURES.map(f => `<label style="display:inline-block;margin:4px 12px 4px 0"><input type="checkbox" name="f_${f}" ${pw.pro_features.includes(f) ? 'checked' : ''}> ${FEATURE_NAMES[f]}</label>`).join('')}
+<div style="margin-top:10px"><input name="price_text" value="${esc(pw.price_text)}" placeholder="Price text, jaise: Pro ₹99/mahina" style="width:100%;padding:10px;border-radius:10px;border:1px solid var(--line);background:var(--s2);color:var(--t)"></div>
+<div style="margin-top:8px"><input name="upgrade_whatsapp" value="${esc(pw.upgrade_whatsapp)}" placeholder="Upgrade ke liye WhatsApp number" style="width:100%;padding:10px;border-radius:10px;border:1px solid var(--line);background:var(--s2);color:var(--t)"></div>
+<button style="margin-top:12px;padding:10px 18px;border:0;border-radius:10px;background:var(--y);font-weight:800">Save</button></form></div>
+<h2>Users</h2><div class="card"><table><tr><th>Naam</th><th>Mobile</th><th>Plan</th><th>Scans</th><th>Last seen</th><th></th></tr>
+${users.map(u => { const btn = (act, label, extra = '') => `<form method="post" action="/admin/user" style="display:inline"><input type="hidden" name="csrf" value="${csrf}"><input type="hidden" name="id" value="${u.id}"><input type="hidden" name="act" value="${act}">${extra}<button style="margin:2px;padding:4px 8px;border-radius:8px;border:1px solid var(--line);background:var(--s2);color:var(--t)">${label}</button></form>`;
+  return `<tr style="${u.blocked ? 'opacity:.5' : ''}"><td>${esc(u.name)}</td><td>${esc(u.phone)}</td><td>${u.plan === 'pro' ? `<b style="color:#FF9F0A">PRO</b>${u.pro_until ? ' till ' + time(u.pro_until) : ''}` : 'Free'}</td>
+  <td>${u.scans}</td><td>${u.last_seen ? time(u.last_seen) : '—'}</td><td>${u.plan === 'pro' ? btn('free', 'Free karo') : btn('pro', 'Pro 30 din', '<input type="hidden" name="days" value="30">') + btn('pro', 'Pro hamesha')}
+  ${u.blocked ? btn('unblock', 'Unblock') : btn('block', 'Block')}</td></tr>`; }).join('') || '<tr><td colspan=6>Abhi koi user nahi.</td></tr>'}</table></div>
 <div class="two"><div><h2>Top fault codes</h2><div class="card"><table><tr><th>Code</th><th>Count</th></tr>
 ${top.map(r => `<tr><td class="code">${esc(r.code)}</td><td>${r.n}</td></tr>`).join('') || '<tr><td colspan=2>—</td></tr>'}</table></div></div>
 <div><h2>Bikes</h2><div class="card"><table><tr><th>Bike</th><th>Scans</th></tr>
@@ -146,21 +233,68 @@ ${recent.map(r => `<tr><td>${time(r.created_at)}</td><td>${esc(r.brand)} ${esc(r
 // ---------- server ----------
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, 'http://x');
+  const ip = (req.headers['x-forwarded-for'] || req.socket.remoteAddress || '').split(',')[0].trim();
   try {
     if (req.method === 'OPTIONS') return send(res, 204, '');
     if (url.pathname === '/' || url.pathname === '/health') return send(res, 200, { ok: true, service: 'yagami-diagnostics', db: !!pool });
 
     if (url.pathname === '/api/reports' && req.method === 'POST') {
       if (!pool) return send(res, 503, { ok: false, error: 'db not configured' });
-      const ip = (req.headers['x-forwarded-for'] || req.socket.remoteAddress || '').split(',')[0].trim();
+      const user = await userFromReq(req);
+      if (!user || user.blocked) return send(res, 401, { ok: false, error: 'login required' });
       if (limited(ip)) return send(res, 429, { ok: false, error: 'too many' });
       let o; try { o = JSON.parse(await readBody(req)); } catch (e) { return send(res, 400, { ok: false, error: 'bad json' }); }
       const r = cleanReport(o);
       const { rows } = await pool.query(
-        `INSERT INTO reports (device,brand,model,vin_tail,protocol,battery,app_version,lang,code_count,codes)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING id`,
-        [r.device, r.brand, r.model, r.vin_tail, r.protocol, r.battery, r.app_version, r.lang, r.codes.length, JSON.stringify(r.codes)]);
+        `INSERT INTO reports (device,brand,model,vin_tail,protocol,battery,app_version,lang,code_count,codes,user_id)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING id`,
+        [r.device, r.brand, r.model, r.vin_tail, r.protocol, r.battery, r.app_version, r.lang, r.codes.length, JSON.stringify(r.codes), user.id]);
       return send(res, 200, { ok: true, id: rows[0].id });
+    }
+
+
+    if (url.pathname === '/api/auth/register' && req.method === 'POST') {
+      if (!pool) return send(res, 503, { ok: false, error: 'db not configured' });
+      if (limited('reg:' + ip)) return send(res, 429, { ok: false, error: 'Bahut zyada koshish. Thodi der baad try karein.' });
+      let o; try { o = JSON.parse(await readBody(req, 4000)); } catch (e) { return send(res, 400, { ok: false, error: 'bad json' }); }
+      const name = str(o.name, 60), phone = normPhone(o.phone), pw = typeof o.password === 'string' ? o.password : '';
+      if (name.length < 2) return send(res, 400, { ok: false, error: 'Apna naam likhein.' });
+      if (!phone) return send(res, 400, { ok: false, error: 'Sahi 10 digit mobile number likhein.' });
+      if (pw.length < 6 || pw.length > 100) return send(res, 400, { ok: false, error: 'Password kam se kam 6 akshar ka ho.' });
+      try {
+        const { rows } = await pool.query(`INSERT INTO users (name,phone,pass_hash,last_seen) VALUES ($1,$2,$3,now()) RETURNING *`, [name, phone, hashPass(pw)]);
+        const token = await newSession(rows[0].id, o.device);
+        return send(res, 200, { ...(await mePayload(rows[0])), token });
+      } catch (e) {
+        if (e.code === '23505') return send(res, 409, { ok: false, error: 'Is number se account pehle se hai. Login karein.' });
+        throw e;
+      }
+    }
+    if (url.pathname === '/api/auth/login' && req.method === 'POST') {
+      if (!pool) return send(res, 503, { ok: false, error: 'db not configured' });
+      let o; try { o = JSON.parse(await readBody(req, 4000)); } catch (e) { return send(res, 400, { ok: false, error: 'bad json' }); }
+      const phone = normPhone(o.phone), pw = typeof o.password === 'string' ? o.password : '';
+      if (tooManyTries(ip + ':' + phone)) return send(res, 429, { ok: false, error: 'Bahut zyada galat koshish. 15 minute baad try karein.' });
+      const { rows } = phone ? await pool.query(`SELECT * FROM users WHERE phone=$1`, [phone]) : { rows: [] };
+      const u = rows[0];
+      if (!u || !checkPass(pw, u.pass_hash)) return send(res, 401, { ok: false, error: 'Mobile number ya password galat hai.' });
+      if (u.blocked) return send(res, 403, { ok: false, error: 'Ye account band hai. YAGAMI se sampark karein.' });
+      await pool.query(`UPDATE users SET last_seen=now() WHERE id=$1`, [u.id]);
+      const token = await newSession(u.id, o.device);
+      return send(res, 200, { ...(await mePayload(u)), token });
+    }
+    if (url.pathname === '/api/me') {
+      if (!pool) return send(res, 503, { ok: false, error: 'db not configured' });
+      const u = await userFromReq(req);
+      if (!u) return send(res, 401, { ok: false, error: 'login required' });
+      if (u.blocked) return send(res, 403, { ok: false, error: 'Ye account band hai. YAGAMI se sampark karein.' });
+      await pool.query(`UPDATE users SET last_seen=now() WHERE id=$1`, [u.id]);
+      return send(res, 200, await mePayload(u));
+    }
+    if (url.pathname === '/api/auth/logout' && req.method === 'POST') {
+      const h = req.headers.authorization || '';
+      if (pool && h.startsWith('Bearer ')) await pool.query(`DELETE FROM sessions WHERE token_hash=$1`, [sha(h.slice(7).trim())]);
+      return send(res, 200, { ok: true });
     }
 
     if (url.pathname === '/api/products') return send(res, 200, { ok: true, items: await products() }, 'application/json', { 'Cache-Control': 'max-age=300' });
@@ -169,6 +303,24 @@ const server = http.createServer(async (req, res) => {
       if (!authed(req)) return askAuth(res);
       if (!pool) return send(res, 503, 'Database not configured', 'text/plain');
       return send(res, 200, await adminPage(), 'text/html');
+    }
+    if (url.pathname.startsWith('/admin/') && req.method === 'POST') {
+      if (!authed(req)) return askAuth(res);
+      const form = new URLSearchParams(await readBody(req, 4000));
+      if (form.get('csrf') !== csrfToken()) return send(res, 403, 'Bad form token, page reload karein.', 'text/plain');
+      if (url.pathname === '/admin/user') {
+        const id = parseInt(form.get('id'), 10), act = form.get('act');
+        if (act === 'pro') await pool.query(`UPDATE users SET plan='pro', pro_until=CASE WHEN $2::int > 0 THEN now() + ($2::int || ' days')::interval ELSE NULL END WHERE id=$1`, [id, parseInt(form.get('days') || '0', 10) || 0]);
+        if (act === 'free') await pool.query(`UPDATE users SET plan='free', pro_until=NULL WHERE id=$1`, [id]);
+        if (act === 'block') { await pool.query(`UPDATE users SET blocked=true WHERE id=$1`, [id]); await pool.query(`DELETE FROM sessions WHERE user_id=$1`, [id]); }
+        if (act === 'unblock') await pool.query(`UPDATE users SET blocked=false WHERE id=$1`, [id]);
+      }
+      if (url.pathname === '/admin/paywall') {
+        const v = { enabled: form.get('enabled') === 'on', pro_features: FEATURES.filter(f => form.get('f_' + f) === 'on'),
+          price_text: str(form.get('price_text'), 120), upgrade_whatsapp: (form.get('upgrade_whatsapp') || '').replace(/\D/g, '').slice(0, 13) };
+        await pool.query(`INSERT INTO settings (key,value) VALUES ('paywall',$1) ON CONFLICT (key) DO UPDATE SET value=EXCLUDED.value`, [JSON.stringify(v)]);
+      }
+      res.writeHead(303, { Location: '/admin' }); return res.end();
     }
     if (url.pathname === '/admin/reports.csv') {
       if (!authed(req)) return askAuth(res);
@@ -189,4 +341,4 @@ const server = http.createServer(async (req, res) => {
 if (require.main === module) {
   initDb().catch(e => console.error('db init', e.message)).finally(() => server.listen(PORT, () => console.log('listening on', PORT)));
 }
-module.exports = { cleanReport, productsFromCsv, parseCsv };
+module.exports = { cleanReport, productsFromCsv, parseCsv, normPhone, hashPass, checkPass };

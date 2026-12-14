@@ -247,6 +247,6 @@ object Reports {
             .put("vin", vin ?: "").put("protocol", protocol).put("battery", battery).put("app_version", appVersion)
             .put("lang", Lang.code).put("codes", arr)
         // free server may be asleep: allow a slow first answer
-        Net.postJson(OnlineConfig.API + "/api/reports", body.toString(), emptyMap(), timeoutMs = 75000).first == 200
+        Net.postJson(OnlineConfig.API + "/api/reports", body.toString(), mapOf("Authorization" to "Bearer " + Auth.token(ctx)), timeoutMs = 75000).first == 200
     } catch (e: Exception) { false }
 }
