@@ -4,6 +4,13 @@ package com.yagami.diagnostic
 object Data {
 
     // brand -> (accent colour hex, two-letter monogram)
+    /** Bundled bike photos (assets/bikes) — all free under the Pexels License. Brand -> (file, credit). */
+    val photoCredits: Map<String, Pair<String, String>> = linkedMapOf(
+        "Yamaha" to ("yamaha.jpg" to "Pexels photo 572468 (Pexels License)"),
+        "Suzuki" to ("suzuki.jpg" to "Pexels photo 34963599 (Pexels License)"),
+        "Royal Enfield" to ("royal_enfield.jpg" to "Pexels photo 5661487 (Pexels License)")
+    )
+
     val brandStyle: Map<String, Pair<String, String>> = linkedMapOf(
         "TVS" to ("#1C8CF0" to "TVS"),
         "Bajaj" to ("#1F6FD6" to "BJ"),

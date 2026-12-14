@@ -723,11 +723,14 @@ class MainActivity : Activity() {
         card.addView(head, lp(-1, -2))
         val pic = FrameLayout(this).apply { background = rounded(alpha(Color.WHITE, 8), dpf(12f)); clipToOutline = true }
         pic.addView(BikeArtView(this, color), FrameLayout.LayoutParams(-1, -1).apply { setMargins(dp(6), dp(6), dp(6), dp(6)) })
-        BrandIcons.bike(b)?.let { u ->
+        val sheetPhoto = BrandIcons.bike(b)
+        if (sheetPhoto != null) {
             val iv = android.widget.ImageView(this).apply { scaleType = android.widget.ImageView.ScaleType.CENTER_CROP; visibility = View.INVISIBLE }
             pic.addView(iv, FrameLayout.LayoutParams(-1, -1))
-            Images.load(this, u, iv, dp(240))
+            Images.load(this, sheetPhoto, iv, dp(240))
             iv.viewTreeObserver.addOnDrawListener { if (iv.drawable != null && iv.visibility != View.VISIBLE) iv.post { iv.visibility = View.VISIBLE } }
+        } else bundledBikePhoto(b)?.let { bmp ->
+            pic.addView(android.widget.ImageView(this).apply { scaleType = android.widget.ImageView.ScaleType.CENTER_CROP; setImageBitmap(bmp) }, FrameLayout.LayoutParams(-1, -1))
         }
         card.addView(pic, lp(-1, dp(84)).apply { topMargin = dp(10) })
         val foot = row().apply { setPadding(0, dp(8), 0, 0) }
@@ -735,6 +738,13 @@ class MainActivity : Activity() {
         foot.addView(tv("›", 18f, if (selected) T.yellow else T.muted, true), lp(-2, -2))
         card.addView(foot, lp(-1, -2))
         return card
+    }
+
+    /** Free-licence photos bundled in assets/bikes (see Data.photoCredits). */
+    private val bikePhotoCache = HashMap<String, android.graphics.Bitmap?>()
+    private fun bundledBikePhoto(b: String): android.graphics.Bitmap? = bikePhotoCache.getOrPut(b) {
+        val name = Data.photoCredits[b]?.first ?: return@getOrPut null
+        try { assets.open("bikes/$name").use { android.graphics.BitmapFactory.decodeStream(it) } } catch (e: Exception) { null }
     }
 
     private fun buildCompany() {
@@ -750,6 +760,9 @@ class MainActivity : Activity() {
         }
         body.addView(searchBox("Company ya model dhoondo (Pulsar, Activa…)") { fill(it) }, lp(-1, dp(48)).apply { bottomMargin = dp(12) })
         body.addView(gridBox, lp(-1, -2))
+        val credits = Data.photoCredits.entries.joinToString("\n") { (b, v) -> "$b: ${v.second}" }
+        body.addView(tv("Photo credits", 12f, T.muted, true).apply { setPadding(0, dp(18), 0, dp(4)) }, lp(-1, -2))
+        body.addView(tv(credits, 11f, T.muted), lp(-1, -2))
         fill(pickQuery)
         setContentView(root)
     }
