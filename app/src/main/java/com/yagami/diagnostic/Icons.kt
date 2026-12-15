@@ -111,22 +111,53 @@ class RingView(context: Context) : View(context) {
 }
 
 /** Original side-view motorcycle drawing (generic, no real model), tank and fairing tinted with the brand colour. */
-class BikeArtView(context: Context, private val tint: Int) : View(context) {
+class BikeArtView(context: Context, private val tint: Int, private val animated: Boolean = false) : View(context) {
     private val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND }
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+    private val start = android.os.SystemClock.uptimeMillis() + (Math.random() * 900).toLong()
+
+    private fun wheel(c: Canvas, cx: Float, spin: Float) {
+        stroke.color = Color.parseColor("#2C2C31"); stroke.strokeWidth = 6f; c.drawCircle(cx, 46f, 13f, stroke)
+        stroke.color = Color.parseColor("#8E8D95"); stroke.strokeWidth = 1.6f; c.drawCircle(cx, 46f, 7f, stroke)
+        if (animated) {
+            stroke.strokeWidth = 1.2f
+            for (k in 0 until 3) {
+                val a = spin + k * (Math.PI * 2 / 3).toFloat()
+                c.drawLine(cx, 46f, cx + 9.5f * kotlin.math.cos(a), 46f + 9.5f * kotlin.math.sin(a), stroke)
+            }
+        }
+        fill.color = Color.parseColor("#C9C8CF"); c.drawCircle(cx, 46f, 2.4f, fill)
+    }
 
     override fun onDraw(c: Canvas) {
+        val t = if (animated) (android.os.SystemClock.uptimeMillis() - start) / 1000f else 0f
         // drawn on a 120 x 64 grid, centred and scaled to fit
         val s = minOf(width / 120f, height / 64f)
         c.save(); c.translate((width - 120 * s) / 2f, (height - 64 * s) / 2f); c.scale(s, s)
         // ground shadow
         fill.color = alpha(Color.BLACK, 90); c.drawOval(RectF(14f, 58f, 106f, 63f), fill)
-        // wheels
-        stroke.color = Color.parseColor("#2C2C31"); stroke.strokeWidth = 6f
-        c.drawCircle(26f, 46f, 13f, stroke); c.drawCircle(94f, 46f, 13f, stroke)
-        stroke.color = Color.parseColor("#8E8D95"); stroke.strokeWidth = 1.6f
-        c.drawCircle(26f, 46f, 7f, stroke); c.drawCircle(94f, 46f, 7f, stroke)
-        fill.color = Color.parseColor("#C9C8CF"); c.drawCircle(26f, 46f, 2.4f, fill); c.drawCircle(94f, 46f, 2.4f, fill)
+        if (animated) {
+            // road lines rushing past
+            stroke.color = alpha(Color.WHITE, 60); stroke.strokeWidth = 1.4f
+            for (k in 0 until 3) {
+                val x = 120f - ((t * 90f + k * 45f) % 150f)
+                c.drawLine(x, 61f, x + 14f, 61f, stroke)
+            }
+            // speed streaks behind the bike
+            stroke.color = alpha(tint, 110); stroke.strokeWidth = 1.6f
+            for (k in 0 until 3) {
+                val ph = (t * 2.2f + k * 0.33f) % 1f
+                val len = 10f * (1f - ph)
+                val x = 14f - ph * 12f
+                c.drawLine(x - len, 22f + k * 7f, x, 22f + k * 7f, stroke)
+            }
+        }
+        // wheels (spokes spin when animated)
+        val spin = t * 14f
+        wheel(c, 26f, spin); wheel(c, 94f, spin)
+        // body bobs gently on the suspension
+        val bob = if (animated) kotlin.math.sin(t * 9f) * 0.7f else 0f
+        c.translate(0f, bob)
         // swingarm + fork
         stroke.color = Color.parseColor("#5A5A62"); stroke.strokeWidth = 3f
         c.drawLine(26f, 46f, 52f, 38f, stroke); c.drawLine(94f, 46f, 84f, 18f, stroke)
@@ -164,8 +195,18 @@ class BikeArtView(context: Context, private val tint: Int) : View(context) {
         stroke.color = Color.parseColor("#2C2C31"); stroke.strokeWidth = 2.4f
         c.drawLine(80f, 13f, 88f, 11f, stroke)
         fill.color = Color.parseColor("#FFE8A3"); c.drawOval(RectF(96f, 23f, 101f, 28f), fill)
+        if (animated) {
+            // headlight beam pulses
+            val beamA = (70 + 50 * kotlin.math.sin(t * 4f)).toInt()
+            fill.shader = LinearGradient(100f, 25f, 120f, 25f, alpha(Color.parseColor("#FFE8A3"), beamA), Color.TRANSPARENT, Shader.TileMode.CLAMP)
+            c.drawPath(Path().apply { moveTo(100f, 24f); lineTo(120f, 18f); lineTo(120f, 34f); lineTo(100f, 27f); close() }, fill)
+            fill.shader = null
+        }
         c.restore()
+        if (animated && isShown) postInvalidateOnAnimation()
     }
+
+    override fun onAttachedToWindow() { super.onAttachedToWindow(); if (animated) postInvalidateOnAnimation() }
 
     private fun darker(c: Int): Int = Color.rgb((Color.red(c) * 0.55f).toInt(), (Color.green(c) * 0.55f).toInt(), (Color.blue(c) * 0.55f).toInt())
 }

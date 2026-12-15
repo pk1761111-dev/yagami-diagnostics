@@ -11,8 +11,8 @@ android {
         applicationId = "com.yagami.diagnostic"
         minSdk = 26
         targetSdk = 34
-        versionCode = 51
-        versionName = "3.0.8"
+        versionCode = 52
+        versionName = "3.0.9"
     }
     // One fixed key so every update installs over the previous version.
     // Path + password come from env (GitHub secret in CI), never from the repo.
