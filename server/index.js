@@ -32,13 +32,23 @@ async function initDb() {
     token_hash TEXT PRIMARY KEY, user_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     created_at TIMESTAMPTZ NOT NULL DEFAULT now(), expires_at TIMESTAMPTZ NOT NULL, device TEXT)`);
   await pool.query(`CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value JSONB NOT NULL)`);
+  await pool.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS trial_until TIMESTAMPTZ`);
+  await pool.query(`CREATE TABLE IF NOT EXISTS payments (
+    id BIGSERIAL PRIMARY KEY, created_at TIMESTAMPTZ NOT NULL DEFAULT now(), user_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    method TEXT NOT NULL, amount_paise INT NOT NULL, days INT NOT NULL DEFAULT 30, ref TEXT NOT NULL, link_url TEXT,
+    status TEXT NOT NULL DEFAULT 'pending', decided_at TIMESTAMPTZ)`);
+  await pool.query(`CREATE UNIQUE INDEX IF NOT EXISTS payments_ref ON payments (method, ref)`);
 }
 
 // ---------- accounts ----------
-const FEATURES = ['scan', 'live', 'freeze', 'ecu_info', 'actuator', 'abs', 'ai', 'products', 'report'];
-const FEATURE_NAMES = { scan: 'All ECU Scan', live: 'Live Data', freeze: 'Freeze Frame', ecu_info: 'ECU Info', actuator: 'Actuator Test',
-  abs: 'ABS', ai: 'AI salah', products: 'Products', report: 'Report share' };
-const DEFAULT_PAYWALL = { enabled: false, pro_features: [], price_text: '', upgrade_whatsapp: '' };
+const FEATURES = ['scan', 'live', 'clear', 'freeze', 'ecu_info', 'actuator', 'abs', 'ai', 'products', 'report'];
+const FEATURE_NAMES = { scan: 'Read DTC / All ECU Scan', live: 'Live Data', clear: 'Clear DTC', freeze: 'Freeze Frame', ecu_info: 'ECU Info',
+  actuator: 'Actuator Test', abs: 'ABS', ai: 'AI salah', products: 'Products', report: 'Report share' };
+// Subscription: Read DTC, Live data, AI salah, Products stay free; the rest is Pro. ₹99 / 30 days, 3-day trial for new users.
+const DEFAULT_PAYWALL = { enabled: true, pro_features: ['clear', 'freeze', 'ecu_info', 'actuator', 'abs', 'report'],
+  price_text: '₹99 / mahina', amount_paise: 9900, days: 30, trial_days: 3, upi_id: '', upi_name: 'YAGAMI WIRE HARNESS', upgrade_whatsapp: '' };
+const RZP_ID = process.env.RAZORPAY_KEY_ID || '', RZP_SECRET = process.env.RAZORPAY_KEY_SECRET || '', RZP_HOOK = process.env.RAZORPAY_WEBHOOK_SECRET || '';
+const razorpayOn = () => !!(RZP_ID && RZP_SECRET);
 
 function hashPass(pw) {
   const salt = crypto.randomBytes(16);
@@ -76,12 +86,42 @@ async function newSession(userId, device) {
   return token;
 }
 function isPro(u) { return u.plan === 'pro' && (!u.pro_until || new Date(u.pro_until) > new Date()); }
+function inTrial(u) { return !!u.trial_until && new Date(u.trial_until) > new Date(); }
 async function mePayload(u) {
   const pw = await paywall();
-  const pro = isPro(u);
-  const features = Object.fromEntries(FEATURES.map(f => [f, !pw.enabled || pro || !pw.pro_features.includes(f)]));
-  return { ok: true, user: { id: u.id, name: u.name, phone: u.phone, plan: pro ? 'pro' : 'free', pro_until: u.pro_until },
-    features, paywall: { enabled: pw.enabled, price_text: pw.price_text, upgrade_whatsapp: pw.upgrade_whatsapp } };
+  const pro = isPro(u), trial = !pro && inTrial(u);
+  const features = Object.fromEntries(FEATURES.map(f => [f, !pw.enabled || pro || trial || !pw.pro_features.includes(f)]));
+  const { rows: pend } = await pool.query(`SELECT method, created_at FROM payments WHERE user_id=$1 AND status='pending' AND method='upi' ORDER BY id DESC LIMIT 1`, [u.id]);
+  return { ok: true, user: { id: u.id, name: u.name, phone: u.phone, plan: pro ? 'pro' : trial ? 'trial' : 'free', pro_until: u.pro_until, trial_until: u.trial_until },
+    features, paywall: { enabled: pw.enabled, price_text: pw.price_text, amount_paise: pw.amount_paise, days: pw.days, upgrade_whatsapp: pw.upgrade_whatsapp,
+      pro_features: pw.pro_features, razorpay: razorpayOn(), upi_id: pw.upi_id, upi_name: pw.upi_name, upi_pending: pend.length > 0 } };
+}
+// Give `days` of Pro, added on top of any time left.
+async function grantPro(userId, days) {
+  await pool.query(`UPDATE users SET plan='pro', pro_until = (CASE WHEN plan='pro' AND pro_until IS NULL THEN NULL
+    ELSE GREATEST(coalesce(pro_until, now()), now()) + ($2::int || ' days')::interval END) WHERE id=$1`, [userId, days]);
+}
+async function markPaid(paymentId) {
+  const { rows } = await pool.query(`UPDATE payments SET status='paid', decided_at=now() WHERE id=$1 AND status='pending' RETURNING user_id, days`, [paymentId]);
+  if (rows[0]) await grantPro(rows[0].user_id, rows[0].days);
+  return !!rows[0];
+}
+// ---------- Razorpay (payment links; no SDK needed in the app) ----------
+async function rzp(path, body) {
+  const r = await fetch('https://api.razorpay.com/v1' + path, { method: body ? 'POST' : 'GET',
+    headers: { Authorization: 'Basic ' + Buffer.from(RZP_ID + ':' + RZP_SECRET).toString('base64'), 'Content-Type': 'application/json' },
+    body: body ? JSON.stringify(body) : undefined });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j?.error?.description || ('razorpay ' + r.status));
+  return j;
+}
+// Check this user's open Razorpay links; credit any that were paid.
+async function syncRazorpay(userId) {
+  if (!razorpayOn()) return;
+  const { rows } = await pool.query(`SELECT id, ref FROM payments WHERE user_id=$1 AND method='razorpay' AND status='pending' AND created_at > now() - interval '3 days'`, [userId]);
+  for (const p of rows) {
+    try { const l = await rzp('/payment_links/' + encodeURIComponent(p.ref)); if (l.status === 'paid') await markPaid(p.id); } catch (e) { /* try later */ }
+  }
 }
 // login attempts: 10 per 15 min per IP+phone
 const tries = new Map();
@@ -176,9 +216,11 @@ function askAuth(res) { send(res, 401, 'Login required', 'text/plain', { 'WWW-Au
 async function adminPage() {
   const q = s => pool.query(s).then(r => r.rows);
   const pw = await paywall();
-  const users = await q(`SELECT id, created_at, name, phone, plan, pro_until, blocked, last_seen,
+  const users = await q(`SELECT id, created_at, name, phone, plan, pro_until, trial_until, blocked, last_seen,
      (SELECT count(*)::int FROM reports r WHERE r.user_id = u.id) scans FROM users u ORDER BY id DESC LIMIT 300`);
-  const [[ucount]] = await Promise.all([q(`SELECT count(*)::int n, count(*) FILTER (WHERE plan='pro')::int pro FROM users`)]);
+  const [[ucount]] = await Promise.all([q(`SELECT count(*)::int n, count(*) FILTER (WHERE plan='pro' AND (pro_until IS NULL OR pro_until > now()))::int pro FROM users`)]);
+  const pays = await q(`SELECT p.*, u.name, u.phone FROM payments p JOIN users u ON u.id=p.user_id ORDER BY (p.status='pending') DESC, p.id DESC LIMIT 100`);
+  const [[earn]] = await Promise.all([q(`SELECT coalesce(sum(amount_paise),0)::int paise, count(*)::int n FROM payments WHERE status='paid' AND decided_at > date_trunc('month', now())`)]);
   const csrf = csrfToken();
   const [[tot], top, bikes, recent] = await Promise.all([
     q(`SELECT count(*)::int n, count(DISTINCT device)::int devices, coalesce(sum(code_count),0)::int codes,
@@ -205,18 +247,31 @@ th{color:var(--m);font-size:11px;letter-spacing:.08em;text-transform:uppercase}.
 .two{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:12px}a{color:var(--y)}
 </style></head><body><header><div><div class="b">YAGAMI</div><div class="s">DIAGNOSTICS ADMIN</div></div>
 <div style="margin-left:auto"><a href="/admin/reports.csv">⇩ CSV</a></div></header><main>
-<div class="grid">${card('Total scans', tot.n, '#FFD60A')}${card('Phones', tot.devices, '#4DA3FF')}${card('Fault codes', tot.codes, '#FF453A')}${card('Last 24 h', tot.today, '#30D158')}${card('Users', ucount.n, '#BF5AF2')}${card('Pro users', ucount.pro, '#FF9F0A')}</div>
+<div class="grid">${card('Total scans', tot.n, '#FFD60A')}${card('Phones', tot.devices, '#4DA3FF')}${card('Fault codes', tot.codes, '#FF453A')}${card('Last 24 h', tot.today, '#30D158')}${card('Users', ucount.n, '#BF5AF2')}${card('Pro users', ucount.pro, '#FF9F0A')}${card('Is mahine kamai', '₹' + Math.round(earn.paise / 100), '#30D158')}</div>
+<h2>Payments ${pays.some(p => p.status === 'pending') ? '<span class="pill">naye UPI check karein</span>' : ''}</h2><div class="card"><table><tr><th>Time</th><th>User</th><th>Tarika</th><th>Amount</th><th>UTR / Ref</th><th>Status</th><th></th></tr>
+${pays.map(p => { const b = (act, label) => `<form method="post" action="/admin/payment" style="display:inline"><input type="hidden" name="csrf" value="${csrf}"><input type="hidden" name="id" value="${p.id}"><input type="hidden" name="act" value="${act}"><button style="margin:2px;padding:4px 8px;border-radius:8px;border:1px solid var(--line);background:var(--s2);color:var(--t)">${label}</button></form>`;
+  return `<tr><td>${time(p.created_at)}</td><td>${esc(p.name)} · ${esc(p.phone)}</td><td>${p.method === 'upi' ? 'UPI (khud check)' : 'Razorpay'}</td><td>₹${Math.round(p.amount_paise / 100)}</td>
+  <td style="font-family:ui-monospace,monospace">${esc(p.ref)}</td><td>${p.status === 'paid' ? '<b style="color:#30D158">Paid</b>' : p.status === 'rejected' ? '<span style="color:#FF453A">Rejected</span>' : '<b style="color:#FF9F0A">Pending</b>'}</td>
+  <td>${p.status === 'pending' && p.method === 'upi' ? b('approve', '✓ Paisa aaya, Pro do') + b('reject', '✗ Nahi aaya') : ''}</td></tr>`; }).join('') || '<tr><td colspan=7>Abhi koi payment nahi.</td></tr>'}</table>
+<div style="color:var(--m);font-size:12px;padding:8px 0">UPI wale payment: apne bank/UPI app mein UTR milao, phir ✓ dabao. Razorpay wale apne-aap Paid ho jaate hain. Razorpay: ${razorpayOn() ? '<b style="color:#30D158">chalu</b>' : '<b style="color:#FF9F0A">keys nahi daali</b>'}</div></div>
 <h2>Paid plan (paywall)</h2><div class="card" style="padding:14px"><form method="post" action="/admin/paywall">
 <input type="hidden" name="csrf" value="${csrf}">
 <label style="display:block;margin-bottom:10px"><input type="checkbox" name="enabled" ${pw.enabled ? 'checked' : ''}> <b>Paywall chalu</b> <span style="color:var(--m)">(band = sab kuch sabke liye free)</span></label>
 <div style="color:var(--m);font-size:13px;margin-bottom:6px">Ye features sirf Pro users ke liye:</div>
 ${FEATURES.map(f => `<label style="display:inline-block;margin:4px 12px 4px 0"><input type="checkbox" name="f_${f}" ${pw.pro_features.includes(f) ? 'checked' : ''}> ${FEATURE_NAMES[f]}</label>`).join('')}
 <div style="margin-top:10px"><input name="price_text" value="${esc(pw.price_text)}" placeholder="Price text, jaise: Pro ₹99/mahina" style="width:100%;padding:10px;border-radius:10px;border:1px solid var(--line);background:var(--s2);color:var(--t)"></div>
-<div style="margin-top:8px"><input name="upgrade_whatsapp" value="${esc(pw.upgrade_whatsapp)}" placeholder="Upgrade ke liye WhatsApp number" style="width:100%;padding:10px;border-radius:10px;border:1px solid var(--line);background:var(--s2);color:var(--t)"></div>
+<div style="margin-top:8px"><input name="upgrade_whatsapp" value="${esc(pw.upgrade_whatsapp)}" placeholder="Madad ke liye WhatsApp number" style="width:100%;padding:10px;border-radius:10px;border:1px solid var(--line);background:var(--s2);color:var(--t)"></div>
+<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:8px;margin-top:8px">
+<label style="color:var(--m);font-size:12px">Daam (₹)<input name="amount_rs" type="number" value="${Math.round(pw.amount_paise / 100)}" style="width:100%;padding:10px;border-radius:10px;border:1px solid var(--line);background:var(--s2);color:var(--t)"></label>
+<label style="color:var(--m);font-size:12px">Kitne din ka<input name="days" type="number" value="${pw.days}" style="width:100%;padding:10px;border-radius:10px;border:1px solid var(--line);background:var(--s2);color:var(--t)"></label>
+<label style="color:var(--m);font-size:12px">Free trial (din)<input name="trial_days" type="number" value="${pw.trial_days}" style="width:100%;padding:10px;border-radius:10px;border:1px solid var(--line);background:var(--s2);color:var(--t)"></label></div>
+<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:8px;margin-top:8px">
+<label style="color:var(--m);font-size:12px">Aapki UPI ID (jaise naam@okaxis)<input name="upi_id" value="${esc(pw.upi_id)}" style="width:100%;padding:10px;border-radius:10px;border:1px solid var(--line);background:var(--s2);color:var(--t)"></label>
+<label style="color:var(--m);font-size:12px">UPI par naam<input name="upi_name" value="${esc(pw.upi_name)}" style="width:100%;padding:10px;border-radius:10px;border:1px solid var(--line);background:var(--s2);color:var(--t)"></label></div>
 <button style="margin-top:12px;padding:10px 18px;border:0;border-radius:10px;background:var(--y);font-weight:800">Save</button></form></div>
 <h2>Users</h2><div class="card"><table><tr><th>Naam</th><th>Mobile</th><th>Plan</th><th>Scans</th><th>Last seen</th><th></th></tr>
 ${users.map(u => { const btn = (act, label, extra = '') => `<form method="post" action="/admin/user" style="display:inline"><input type="hidden" name="csrf" value="${csrf}"><input type="hidden" name="id" value="${u.id}"><input type="hidden" name="act" value="${act}">${extra}<button style="margin:2px;padding:4px 8px;border-radius:8px;border:1px solid var(--line);background:var(--s2);color:var(--t)">${label}</button></form>`;
-  return `<tr style="${u.blocked ? 'opacity:.5' : ''}"><td>${esc(u.name)}</td><td>${esc(u.phone)}</td><td>${u.plan === 'pro' ? `<b style="color:#FF9F0A">PRO</b>${u.pro_until ? ' till ' + time(u.pro_until) : ''}` : 'Free'}</td>
+  return `<tr style="${u.blocked ? 'opacity:.5' : ''}"><td>${esc(u.name)}</td><td>${esc(u.phone)}</td><td>${isPro(u) ? `<b style="color:#FF9F0A">PRO</b>${u.pro_until ? ' till ' + time(u.pro_until) : ' hamesha'}` : inTrial(u) ? `<span style="color:#4DA3FF">Trial</span> till ${time(u.trial_until)}` : 'Free'}</td>
   <td>${u.scans}</td><td>${u.last_seen ? time(u.last_seen) : '—'}</td><td>${u.plan === 'pro' ? btn('free', 'Free karo') : btn('pro', 'Pro 30 din', '<input type="hidden" name="days" value="30">') + btn('pro', 'Pro hamesha')}
   ${u.blocked ? btn('unblock', 'Unblock') : btn('block', 'Block')}</td></tr>`; }).join('') || '<tr><td colspan=6>Abhi koi user nahi.</td></tr>'}</table></div>
 <div class="two"><div><h2>Top fault codes</h2><div class="card"><table><tr><th>Code</th><th>Count</th></tr>
@@ -262,7 +317,9 @@ const server = http.createServer(async (req, res) => {
       if (!phone) return send(res, 400, { ok: false, error: 'Sahi 10 digit mobile number likhein.' });
       if (pw.length < 6 || pw.length > 100) return send(res, 400, { ok: false, error: 'Password kam se kam 6 akshar ka ho.' });
       try {
-        const { rows } = await pool.query(`INSERT INTO users (name,phone,pass_hash,last_seen) VALUES ($1,$2,$3,now()) RETURNING *`, [name, phone, hashPass(pw)]);
+        const pwl = await paywall();
+        const { rows } = await pool.query(`INSERT INTO users (name,phone,pass_hash,last_seen,trial_until) VALUES ($1,$2,$3,now(),
+          CASE WHEN $4::int > 0 THEN now() + ($4::int || ' days')::interval ELSE NULL END) RETURNING *`, [name, phone, hashPass(pw), pwl.trial_days || 0]);
         const token = await newSession(rows[0].id, o.device);
         return send(res, 200, { ...(await mePayload(rows[0])), token });
       } catch (e) {
@@ -289,7 +346,57 @@ const server = http.createServer(async (req, res) => {
       if (!u) return send(res, 401, { ok: false, error: 'login required' });
       if (u.blocked) return send(res, 403, { ok: false, error: 'Ye account band hai. YAGAMI se sampark karein.' });
       await pool.query(`UPDATE users SET last_seen=now() WHERE id=$1`, [u.id]);
-      return send(res, 200, await mePayload(u));
+      await syncRazorpay(u.id);
+      const { rows: fresh } = await pool.query(`SELECT * FROM users WHERE id=$1`, [u.id]);
+      return send(res, 200, await mePayload(fresh[0]));
+    }
+    // ---- subscription payments ----
+    if (url.pathname === '/api/pay/razorpay' && req.method === 'POST') {
+      if (!pool) return send(res, 503, { ok: false, error: 'db not configured' });
+      const u = await userFromReq(req);
+      if (!u || u.blocked) return send(res, 401, { ok: false, error: 'login required' });
+      if (!razorpayOn()) return send(res, 400, { ok: false, error: 'Online payment abhi chalu nahi hai. UPI se pay karein.' });
+      if (limited('pay:' + u.id)) return send(res, 429, { ok: false, error: 'Bahut zyada koshish. Thodi der baad try karein.' });
+      const pw = await paywall();
+      const ref = 'yd_' + u.id + '_' + Date.now();
+      const link = await rzp('/payment_links', { amount: pw.amount_paise, currency: 'INR', accept_partial: false, reference_id: ref,
+        description: `YAGAMI Diagnostics Pro – ${pw.days} din`, customer: { name: u.name, contact: '+91' + u.phone },
+        notify: { sms: false, email: false }, reminder_enable: false, notes: { user_id: String(u.id) },
+        expire_by: Math.floor(Date.now() / 1000) + 2 * 24 * 3600 });
+      await pool.query(`INSERT INTO payments (user_id,method,amount_paise,days,ref,link_url) VALUES ($1,'razorpay',$2,$3,$4,$5)`,
+        [u.id, pw.amount_paise, pw.days, link.id, link.short_url]);
+      return send(res, 200, { ok: true, url: link.short_url });
+    }
+    if (url.pathname === '/api/pay/upi' && req.method === 'POST') {
+      if (!pool) return send(res, 503, { ok: false, error: 'db not configured' });
+      const u = await userFromReq(req);
+      if (!u || u.blocked) return send(res, 401, { ok: false, error: 'login required' });
+      if (limited('upi:' + u.id)) return send(res, 429, { ok: false, error: 'Bahut zyada koshish. Thodi der baad try karein.' });
+      let o; try { o = JSON.parse(await readBody(req, 2000)); } catch (e) { return send(res, 400, { ok: false, error: 'bad json' }); }
+      const utr = String(o.utr || '').replace(/\s/g, '').toUpperCase();
+      if (!/^[A-Z0-9]{10,22}$/.test(utr)) return send(res, 400, { ok: false, error: 'Sahi UTR / Transaction ID likhein (12 ank ka hota hai).' });
+      const pw = await paywall();
+      try {
+        await pool.query(`INSERT INTO payments (user_id,method,amount_paise,days,ref) VALUES ($1,'upi',$2,$3,$4)`, [u.id, pw.amount_paise, pw.days, utr]);
+      } catch (e) {
+        if (e.code === '23505') return send(res, 409, { ok: false, error: 'Ye UTR pehle hi bheja ja chuka hai.' });
+        throw e;
+      }
+      return send(res, 200, { ok: true, message: 'UTR mil gaya. YAGAMI check karke Pro chalu karega (aam taur par kuch ghanton mein).' });
+    }
+    if (url.pathname === '/api/pay/webhook' && req.method === 'POST') {
+      const raw = await readBody(req, 100000);
+      if (!RZP_HOOK || !pool) return send(res, 200, { ok: true });
+      const sig = crypto.createHmac('sha256', RZP_HOOK).update(raw).digest('hex');
+      const got = String(req.headers['x-razorpay-signature'] || '');
+      if (got.length !== sig.length || !crypto.timingSafeEqual(Buffer.from(got), Buffer.from(sig))) return send(res, 400, { ok: false });
+      let ev; try { ev = JSON.parse(raw); } catch (e) { return send(res, 400, { ok: false }); }
+      if (ev.event === 'payment_link.paid') {
+        const id = ev.payload?.payment_link?.entity?.id;
+        const { rows } = await pool.query(`SELECT id FROM payments WHERE method='razorpay' AND ref=$1`, [id]);
+        if (rows[0]) await markPaid(rows[0].id);
+      }
+      return send(res, 200, { ok: true });
     }
     if (url.pathname === '/api/auth/logout' && req.method === 'POST') {
       const h = req.headers.authorization || '';
@@ -315,9 +422,17 @@ const server = http.createServer(async (req, res) => {
         if (act === 'block') { await pool.query(`UPDATE users SET blocked=true WHERE id=$1`, [id]); await pool.query(`DELETE FROM sessions WHERE user_id=$1`, [id]); }
         if (act === 'unblock') await pool.query(`UPDATE users SET blocked=false WHERE id=$1`, [id]);
       }
+      if (url.pathname === '/admin/payment') {
+        const id = parseInt(form.get('id'), 10), act = form.get('act');
+        if (act === 'approve') await markPaid(id);
+        if (act === 'reject') await pool.query(`UPDATE payments SET status='rejected', decided_at=now() WHERE id=$1 AND status='pending'`, [id]);
+      }
       if (url.pathname === '/admin/paywall') {
+        const num = (k, lo, hi, d) => { const n = parseInt(form.get(k), 10); return Number.isFinite(n) ? Math.min(hi, Math.max(lo, n)) : d; };
         const v = { enabled: form.get('enabled') === 'on', pro_features: FEATURES.filter(f => form.get('f_' + f) === 'on'),
-          price_text: str(form.get('price_text'), 120), upgrade_whatsapp: (form.get('upgrade_whatsapp') || '').replace(/\D/g, '').slice(0, 13) };
+          price_text: str(form.get('price_text'), 120), upgrade_whatsapp: (form.get('upgrade_whatsapp') || '').replace(/\D/g, '').slice(0, 13),
+          amount_paise: num('amount_rs', 1, 100000, 99) * 100, days: num('days', 1, 3650, 30), trial_days: num('trial_days', 0, 60, 3),
+          upi_id: str(form.get('upi_id'), 60).replace(/\s/g, ''), upi_name: str(form.get('upi_name'), 60) };
         await pool.query(`INSERT INTO settings (key,value) VALUES ('paywall',$1) ON CONFLICT (key) DO UPDATE SET value=EXCLUDED.value`, [JSON.stringify(v)]);
       }
       res.writeHead(303, { Location: '/admin' }); return res.end();

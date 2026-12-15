@@ -29,7 +29,7 @@ import java.util.concurrent.Executors
 
 class MainActivity : Activity() {
 
-    private enum class Screen { SPLASH, COMPANY, VEHICLE, DASHBOARD, CONNECT, SCAN, LIVE, CLEAR_DTC, FREEZE, ECU_INFO, ACTUATOR, ABS, REPORT, CODE, AI, READY, PRODUCTS, PRODUCT, LANG, LOGIN }
+    private enum class Screen { SPLASH, COMPANY, VEHICLE, DASHBOARD, CONNECT, SCAN, LIVE, CLEAR_DTC, FREEZE, ECU_INFO, ACTUATOR, ABS, REPORT, CODE, AI, READY, PRODUCTS, PRODUCT, LANG, LOGIN, PLAN }
     private enum class Tab { HOME, SCAN, LIVE, REPORT, CONNECT, PRODUCTS }
 
     private val obd = Obd()
@@ -141,9 +141,9 @@ class MainActivity : Activity() {
         show(target)
     }
 
-    private val featureOf = mapOf(Screen.SCAN to "scan", Screen.LIVE to "live", Screen.FREEZE to "freeze", Screen.ECU_INFO to "ecu_info",
+    private val featureOf = mapOf(Screen.SCAN to "scan", Screen.LIVE to "live", Screen.CLEAR_DTC to "clear", Screen.FREEZE to "freeze", Screen.ECU_INFO to "ecu_info",
         Screen.ACTUATOR to "actuator", Screen.ABS to "abs", Screen.AI to "ai", Screen.PRODUCTS to "products", Screen.PRODUCT to "products", Screen.REPORT to "report")
-    private val featureName = mapOf("scan" to "All ECU Scan", "live" to "Live Data", "freeze" to "Freeze Frame", "ecu_info" to "ECU Info",
+    private val featureName = mapOf("scan" to "Read DTC", "live" to "Live Data", "clear" to "Clear DTC", "freeze" to "Freeze Frame", "ecu_info" to "ECU Info",
         "actuator" to "Actuator Test", "abs" to "ABS", "ai" to "AI salah", "products" to "Products", "report" to "Report")
 
     private fun show(s: Screen) {
@@ -180,6 +180,7 @@ class MainActivity : Activity() {
             Screen.PRODUCT -> buildProduct()
             Screen.LANG -> buildLang()
             Screen.LOGIN -> buildLogin()
+            Screen.PLAN -> buildPro(null)
         }
     }
 
@@ -599,28 +600,105 @@ class MainActivity : Activity() {
     }
 
     /** Shown instead of a screen whose feature is Pro-only (when the owner turns the paywall on). */
-    private fun buildPro(feature: String) {
-        val (root, body) = shell(detailBar("Pro", featureName[feature] ?: feature, "PRO", T.orange), Tab.HOME)
-        val c = card().apply { gravity = Gravity.CENTER_HORIZONTAL; background = vgradient(dpf(18f), alpha(T.orange, 34), T.card).apply { setStroke(dp(1), alpha(T.orange, 110)) } }
-        c.addView(tv("★", 40f, T.orange, true).apply { gravity = Gravity.CENTER }, lp(-2, -2))
-        c.addView(tv("Ye feature Pro plan mein hai", 19f, T.white, true).apply { gravity = Gravity.CENTER; setPadding(0, dp(8), 0, 0) }, lp(-1, -2))
-        Auth.priceText(this).takeIf { it.isNotBlank() }?.let { c.addView(tv(it, 22f, T.yellow, true).apply { gravity = Gravity.CENTER; setPadding(0, dp(10), 0, 0) }, lp(-1, -2)) }
-        c.addView(tv("Pro lene ke liye YAGAMI se WhatsApp par baat karein. Upgrade hote hi app mein apne-aap khul jayega.", 13f, T.muted).apply { gravity = Gravity.CENTER; setPadding(dp(6), dp(10), dp(6), 0) }, lp(-1, -2))
-        body.addView(c, lp(-1, -2).apply { bottomMargin = dp(14) })
-        val wa = Auth.upgradeWhatsapp(this).filter { it.isDigit() }
-        if (wa.isNotBlank()) body.addView(tv("WhatsApp par Pro lo", 15.5f, Color.WHITE, true).apply {
+    private var payStarted = false
+
+    /** Subscription page. [feature] = the locked feature that brought the user here (null = opened from menu). */
+    private fun buildPro(feature: String?) {
+        val ctx = this@MainActivity
+        val plan = Auth.plan(ctx)
+        val (root, body) = shell(detailBar("YAGAMI Pro", if (feature != null) (featureName[feature] ?: feature) else "Subscription", "PRO", T.orange), Tab.HOME)
+
+        // status
+        val st = card().apply { background = vgradient(dpf(18f), alpha(if (plan == "pro") T.green else T.orange, 30), T.card).apply { setStroke(dp(1), alpha(if (plan == "pro") T.green else T.orange, 100)) } }
+        val days = when (plan) { "pro" -> Auth.daysLeft(Auth.proUntil(ctx)); "trial" -> Auth.daysLeft(Auth.trialUntil(ctx)); else -> null }
+        st.addView(tv(when (plan) {
+            "pro" -> if (Auth.proUntil(ctx) == null) "Aap Pro ho · hamesha ke liye" else "Aap Pro ho · $days din baaki"
+            "trial" -> "Free trial chal raha hai · $days din baaki"
+            else -> if (feature != null) "Ye feature Pro plan mein hai" else "Aap Free plan par ho"
+        }, 17f, T.white, true))
+        st.addView(tv(when (plan) {
+            "pro" -> "Saare features khule hain. Time khatam hone se pehle dobara pay karke aage badha sakte ho."
+            "trial" -> "Trial mein saare Pro features khule hain. Uske baad Pro lene par hi khulenge."
+            else -> "Read DTC, Live data, Turant salah aur Products free hain. Baaki features ke liye Pro lo."
+        }, 13f, T.muted).apply { setPadding(0, dp(6), 0, 0) })
+        body.addView(st, lp(-1, -2).apply { bottomMargin = dp(12) })
+
+        // price + what you get
+        val pc = card().apply { gravity = Gravity.CENTER_HORIZONTAL }
+        pc.addView(tv("₹${Auth.amountRupees(ctx)}", 40f, T.yellow, true).apply { gravity = Gravity.CENTER }, lp(-1, -2))
+        pc.addView(tv("${Auth.planDays(ctx)} din ke liye", 14f, T.white, true).apply { gravity = Gravity.CENTER }, lp(-1, -2))
+        val feats = Auth.proFeatures(ctx).ifEmpty { listOf("clear", "freeze", "ecu_info", "actuator", "abs", "report") }
+        val list = col().apply { setPadding(0, dp(12), 0, 0) }
+        feats.forEach { f -> list.addView(tv("✓  ${featureName[f] ?: f}", 14f, T.white).apply { setPadding(0, dp(4), 0, dp(4)) }) }
+        pc.addView(list, lp(-2, -2))
+        body.addView(pc, lp(-1, -2).apply { bottomMargin = dp(12) })
+
+        val msg = tv("", 13f, T.muted).apply { setPadding(dp(2), 0, 0, dp(10)) }
+        if (Auth.upiPending(ctx)) body.addView(banner("CHECKING", "Aapka UPI payment (UTR) YAGAMI check kar raha hai. Pro chalu hote hi yahan dikh jayega.", T.blue), lp(-1, -2).apply { bottomMargin = dp(12) })
+
+        // 1) Razorpay: UPI / card / netbanking, automatic
+        if (Auth.razorpay(ctx)) body.addView(tv("Online pay karo · ₹${Auth.amountRupees(ctx)}", 16f, Color.BLACK, true).apply {
             gravity = Gravity.CENTER; isClickable = true
-            background = ripple(rounded(Color.parseColor("#1FAE54"), dpf(12f)), dpf(12f))
+            background = ripple(rounded(T.yellow, dpf(12f)), dpf(12f))
             setOnClickListener {
-                val num = if (wa.length == 10) "91$wa" else wa
-                val msg = "Namaste YAGAMI, mujhe Diagnostics Pro chahiye.\nNaam: ${Auth.name(this@MainActivity)}\nMobile: ${Auth.phone(this@MainActivity)}"
-                openUrl("https://wa.me/$num?text=" + java.net.URLEncoder.encode(msg, "UTF-8"))
+                msg.text = Lang.tr("Payment page khul raha hai…")
+                net.execute {
+                    val (u, err) = Auth.startRazorpay(ctx)
+                    ui.post { if (u != null) { payStarted = true; msg.text = Lang.tr("Pay karne ke baad app mein wapas aao, Pro apne-aap chalu ho jayega."); openUrl(u) } else msg.text = err }
+                }
             }
-        }, lp(-1, dp(52)).apply { bottomMargin = dp(10) })
+        }, lp(-1, dp(54)).apply { bottomMargin = dp(4) })
+        if (Auth.razorpay(ctx)) body.addView(tv("UPI, Card, Net banking · Razorpay · pay hote hi Pro chalu", 11.5f, T.muted).apply { gravity = Gravity.CENTER; setPadding(0, 0, 0, dp(12)) }, lp(-1, -2))
+
+        // 2) Direct UPI + UTR
+        val upi = Auth.upiId(ctx)
+        if (upi.isNotBlank()) {
+            val uc = sectionCard(if (Auth.razorpay(ctx)) "Ya seedha UPI se" else "UPI se pay karo")
+            uc.addView(tv("UPI ID: $upi", 14f, T.white, true))
+            uc.addView(tv("1. Neeche button dabao, apna UPI app (PhonePe, GPay, Paytm) chuno aur ₹${Auth.amountRupees(ctx)} bhejo.\n2. Payment ke baad UTR / Transaction ID (12 ank) yahan likh kar bhejo.\n3. YAGAMI check karke Pro chalu karega.", 12.5f, T.muted).apply { setPadding(0, dp(6), 0, dp(10)) })
+            uc.addView(outline("UPI app se ₹${Auth.amountRupees(ctx)} bhejo") {
+                val note = "YAGAMI Pro ${Auth.phone(ctx)}"
+                val uri = android.net.Uri.parse("upi://pay?pa=" + android.net.Uri.encode(upi) + "&pn=" + android.net.Uri.encode(Auth.upiName(ctx)) +
+                    "&am=" + Auth.amountRupees(ctx) + ".00&cu=INR&tn=" + android.net.Uri.encode(note))
+                try { startActivity(android.content.Intent.createChooser(android.content.Intent(android.content.Intent.ACTION_VIEW, uri), Lang.tr("UPI app chunein"))) }
+                catch (e: Exception) { toast("Phone mein koi UPI app nahi mila. UPI ID copy karke pay karein.") }
+            }, lp(-1, dp(46)))
+            val utr = field("").apply { hint = Lang.tr("UTR / Transaction ID"); inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS }
+            uc.addView(utr, lp(-1, dp(48)).apply { topMargin = dp(10) })
+            uc.addView(primary("UTR bhejo") {
+                val v = utr.text.toString().trim()
+                msg.text = Lang.tr("Bhej raha hoon…")
+                net.execute {
+                    val (ok, m) = Auth.sendUtr(ctx, v)
+                    if (ok) Auth.refresh(ctx)
+                    ui.post { toast(m); if (ok) buildPro(feature) else msg.text = m }
+                }
+            }, lp(-1, dp(48)).apply { topMargin = dp(8) })
+            body.addView(uc, lp(-1, -2).apply { bottomMargin = dp(10) })
+        }
+        if (!Auth.razorpay(ctx) && upi.isBlank()) body.addView(banner("SETUP", "Payment abhi set nahi hai. WhatsApp par YAGAMI se Pro lein."), lp(-1, -2).apply { bottomMargin = dp(10) })
+        body.addView(msg, lp(-1, -2))
+
+        val wa = Auth.upgradeWhatsapp(ctx).filter { it.isDigit() }.ifBlank { waNumber() }
+        if (wa.isNotBlank()) body.addView(ghost("WhatsApp par madad") {
+            val num = if (wa.length == 10) "91$wa" else wa
+            val text = "Namaste YAGAMI, mujhe Diagnostics Pro chahiye.\nNaam: ${Auth.name(ctx)}\nMobile: ${Auth.phone(ctx)}"
+            openUrl("https://wa.me/$num?text=" + java.net.URLEncoder.encode(text, "UTF-8"))
+        }, lp(-1, dp(48)).apply { bottomMargin = dp(8) })
         body.addView(ghost("↻ Check karo") {
-            net.execute { Auth.refresh(this); ui.post { show(screen) } }
+            msg.text = Lang.tr("Check kar raha hoon…")
+            net.execute { Auth.refresh(ctx); ui.post { show(screen) } }
         }, lp(-1, dp(48)))
         setContentView(root)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        // Back from the payment page: re-check the plan so Pro opens without a restart.
+        if (payStarted && Auth.loggedIn(this)) {
+            payStarted = false
+            net.execute { Auth.refresh(this); ui.post { show(screen) } }
+        }
     }
 
     // ================= Language =================
@@ -890,6 +968,19 @@ class MainActivity : Activity() {
         if (!obd.connected) body.addView(banner("OFFLINE", "ELM327 connect karein. VIN, ECU aur fault codes apne-aap detect honge.").apply {
             isClickable = true; setOnClickListener { goTab(Tab.CONNECT) }
         }, lp(-1, -2).apply { bottomMargin = dp(12) })
+        if (Auth.paywallOn(this)) {
+            val pl = Auth.plan(this)
+            val left = Auth.daysLeft(if (pl == "trial") Auth.trialUntil(this) else Auth.proUntil(this))
+            val text = when {
+                pl == "trial" -> "Free trial: $left din baaki. Saare Pro features khule hain. Pro lo sirf ₹${Auth.amountRupees(this)}/mahina."
+                pl == "free" -> "Clear DTC, Freeze frame, ECU info, Actuator, ABS aur Report ke liye Pro lo · ₹${Auth.amountRupees(this)}/mahina."
+                left != null && left <= 3 -> "Pro plan $left din mein khatam hoga. Abhi aage badhao."
+                else -> null
+            }
+            if (text != null) body.addView(banner(if (pl == "trial") "TRIAL" else "PRO", text, T.orange).apply {
+                isClickable = true; setOnClickListener { navigate(Screen.PLAN) }
+            }, lp(-1, -2).apply { bottomMargin = dp(12) })
+        }
         updateInfo?.let { u -> body.addView(banner("UPDATE", "Naya version v${u.version} aa gaya hai. Download karne ke liye dabayein.", T.green).apply {
             isClickable = true; setOnClickListener { openUrl(u.apkUrl) }
         }, lp(-1, -2).apply { bottomMargin = dp(12) }) }
@@ -1111,8 +1202,11 @@ class MainActivity : Activity() {
                 addView(tv(Auth.name(this@MainActivity).ifBlank { "—" }, 16f, T.white, true))
                 addView(tv(Auth.phone(this@MainActivity), 12.5f, T.muted).apply { setPadding(0, dp(3), 0, 0) })
             }, lp(0, -2, 1f))
-            addView(badge(if (Auth.plan(this@MainActivity) == "pro") "PRO" else "Free", if (Auth.plan(this@MainActivity) == "pro") T.orange else T.green), lp(-2, -2))
+            val pl = Auth.plan(this@MainActivity)
+            addView(badge(when (pl) { "pro" -> "PRO"; "trial" -> "TRIAL"; else -> "Free" }, when (pl) { "pro" -> T.orange; "trial" -> T.blue; else -> T.green }), lp(-2, -2))
         })
+        if (Auth.paywallOn(this)) acc.addView(primary(if (Auth.plan(this) == "pro") "Pro plan · aage badhao" else "Pro lo · ₹${Auth.amountRupees(this)}/${Auth.planDays(this)} din") { navigate(Screen.PLAN) },
+            lp(-1, dp(46)).apply { topMargin = dp(12) })
         acc.addView(outline("Logout") {
             net.execute { Auth.logout(this); ui.post { backStack.clear(); show(Screen.LOGIN) } }
         }, lp(-1, dp(44)).apply { topMargin = dp(12) })
@@ -1944,6 +2038,7 @@ class MainActivity : Activity() {
     }
 
     private fun shareReport() {
+        if (!Auth.allowed(this, "report")) { navigate(Screen.PLAN); toast("Report share Pro plan mein hai"); return }
         val i = Intent(Intent.ACTION_SEND).apply {
             type = "text/plain"
             putExtra(Intent.EXTRA_SUBJECT, "YAGAMI Diagnostic Report")

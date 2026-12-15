@@ -19,6 +19,36 @@ object Auth {
     fun phone(ctx: Context) = me(ctx)?.optJSONObject("user")?.optString("phone").orEmpty()
     fun plan(ctx: Context) = me(ctx)?.optJSONObject("user")?.optString("plan").orEmpty().ifBlank { "free" }
     fun priceText(ctx: Context) = me(ctx)?.optJSONObject("paywall")?.optString("price_text").orEmpty()
+    private fun pw(ctx: Context) = me(ctx)?.optJSONObject("paywall")
+    fun paywallOn(ctx: Context) = pw(ctx)?.optBoolean("enabled", false) ?: false
+    fun amountRupees(ctx: Context) = (pw(ctx)?.optInt("amount_paise", 9900) ?: 9900) / 100
+    fun planDays(ctx: Context) = pw(ctx)?.optInt("days", 30) ?: 30
+    fun razorpay(ctx: Context) = pw(ctx)?.optBoolean("razorpay", false) ?: false
+    fun upiId(ctx: Context) = pw(ctx)?.optString("upi_id").orEmpty()
+    fun upiName(ctx: Context) = pw(ctx)?.optString("upi_name").orEmpty().ifBlank { "YAGAMI" }
+    fun upiPending(ctx: Context) = pw(ctx)?.optBoolean("upi_pending", false) ?: false
+    fun proFeatures(ctx: Context): List<String> = pw(ctx)?.optJSONArray("pro_features")?.let { a -> (0 until a.length()).map { a.optString(it) } } ?: emptyList()
+    private fun until(ctx: Context, k: String): Long? = me(ctx)?.optJSONObject("user")?.optString(k)?.takeIf { it.isNotBlank() && it != "null" }?.let {
+        try { java.time.Instant.parse(it.replace(Regex("\\+00:00$"), "Z")).toEpochMilli() } catch (e: Exception) { try { java.time.OffsetDateTime.parse(it).toInstant().toEpochMilli() } catch (e2: Exception) { null } }
+    }
+    fun proUntil(ctx: Context) = until(ctx, "pro_until")
+    fun trialUntil(ctx: Context) = until(ctx, "trial_until")
+    /** Whole days left (rounded up) until a time, or null. */
+    fun daysLeft(ms: Long?): Int? = ms?.let { ((it - System.currentTimeMillis()) / 86400000.0).let { d -> if (d <= 0) 0 else kotlin.math.ceil(d).toInt() } }
+
+    /** Start an online payment; returns the Razorpay payment page URL or an error message. */
+    fun startRazorpay(ctx: Context): Pair<String?, String> = try {
+        val (code, resp) = Net.postJson(OnlineConfig.API + "/api/pay/razorpay", "{}", mapOf("Authorization" to "Bearer " + token(ctx)), timeoutMs = 75000)
+        val o = try { JSONObject(resp) } catch (e: Exception) { JSONObject() }
+        if (code == 200 && o.optString("url").startsWith("https://")) o.optString("url") to "" else null to o.optString("error").ifBlank { "Payment shuru nahi hua (HTTP $code)." }
+    } catch (e: Exception) { null to "Internet se nahi mila: ${e.message ?: e.javaClass.simpleName}" }
+
+    /** Send the UPI transaction id (UTR) for the owner to verify. */
+    fun sendUtr(ctx: Context, utr: String): Pair<Boolean, String> = try {
+        val (code, resp) = Net.postJson(OnlineConfig.API + "/api/pay/upi", JSONObject().put("utr", utr).toString(), mapOf("Authorization" to "Bearer " + token(ctx)), timeoutMs = 75000)
+        val o = try { JSONObject(resp) } catch (e: Exception) { JSONObject() }
+        if (code == 200 && o.optBoolean("ok")) true to o.optString("message") else false to o.optString("error").ifBlank { "Bheja nahi gaya (HTTP $code)." }
+    } catch (e: Exception) { false to "Internet se nahi mila: ${e.message ?: e.javaClass.simpleName}" }
     fun upgradeWhatsapp(ctx: Context) = me(ctx)?.optJSONObject("paywall")?.optString("upgrade_whatsapp").orEmpty()
 
     /** Unknown feature or no info yet = allowed (the server decides; default is everything free). */
