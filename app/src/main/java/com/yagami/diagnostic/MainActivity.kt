@@ -723,25 +723,6 @@ class MainActivity : Activity() {
         return card
     }
 
-    /** Photo of one model: the owner's sheet link (Bike column, row named after the model) wins, else a bundled free photo. */
-    private val modelPhotoCache = HashMap<String, android.graphics.Bitmap?>()
-    private fun bundledModelPhoto(b: String, m: String): android.graphics.Bitmap? = modelPhotoCache.getOrPut("$b|$m") {
-        val name = Data.modelPhotos["$b|$m"]?.first ?: return@getOrPut null
-        try { assets.open("models/$name").use { android.graphics.BitmapFactory.decodeStream(it) } } catch (e: Exception) { null }
-    }
-    /** Slow zoom-and-pan loop so a still photo feels alive. */
-    private fun kenBurns(v: View) {
-        val dir = if (Math.random() < 0.5) 1f else -1f
-        listOf(
-            android.animation.ObjectAnimator.ofFloat(v, "scaleX", 1.0f, 1.14f),
-            android.animation.ObjectAnimator.ofFloat(v, "scaleY", 1.0f, 1.14f),
-            android.animation.ObjectAnimator.ofFloat(v, "translationX", -dp(4) * dir, dp(4) * dir)
-        ).forEach {
-            it.duration = 4200; it.repeatCount = android.animation.ValueAnimator.INFINITE
-            it.repeatMode = android.animation.ValueAnimator.REVERSE
-            it.interpolator = android.view.animation.AccelerateDecelerateInterpolator(); it.start()
-        }
-    }
     /** Rows slide in one after another. */
     private fun slideIn(v: View, index: Int) {
         v.alpha = 0f; v.translationX = dp(48).toFloat()
@@ -749,23 +730,10 @@ class MainActivity : Activity() {
             .setInterpolator(android.view.animation.DecelerateInterpolator(1.6f)).start()
     }
 
-    private fun modelThumb(b: String, m: String, color: Int): View {
+    /** Animated drawing of the model, styled by its type (scooter, sport, street, classic, adventure, commuter). */
+    private fun modelThumb(m: String, color: Int): View {
         val pic = FrameLayout(this).apply { background = rounded(alpha(Color.WHITE, 8), dpf(10f)); clipToOutline = true }
-        val sheet = BrandIcons.bike(m) ?: BrandIcons.bike("$b $m")
-        val bundled = if (sheet == null) bundledModelPhoto(b, m) else null
-        if (sheet == null && bundled == null) {
-            pic.addView(BikeArtView(this, color, animated = true), FrameLayout.LayoutParams(-1, -1).apply { setMargins(dp(4), dp(4), dp(4), dp(4)) })
-        } else if (bundled != null) {
-            val iv = android.widget.ImageView(this).apply { scaleType = android.widget.ImageView.ScaleType.CENTER_CROP; setImageBitmap(bundled) }
-            pic.addView(iv, FrameLayout.LayoutParams(-1, -1))
-            kenBurns(iv)
-        } else {
-            pic.addView(BikeArtView(this, color, animated = true), FrameLayout.LayoutParams(-1, -1).apply { setMargins(dp(4), dp(4), dp(4), dp(4)) })
-            val iv = android.widget.ImageView(this).apply { scaleType = android.widget.ImageView.ScaleType.CENTER_CROP; visibility = View.INVISIBLE }
-            pic.addView(iv, FrameLayout.LayoutParams(-1, -1))
-            Images.load(this, sheet!!, iv, dp(200)); kenBurns(iv)
-            iv.viewTreeObserver.addOnDrawListener { if (iv.drawable != null && iv.visibility != View.VISIBLE) iv.post { iv.visibility = View.VISIBLE } }
-        }
+        pic.addView(VehicleArtView(this, color, VehicleKinds.of(m)), FrameLayout.LayoutParams(-1, -1).apply { setMargins(dp(3), dp(4), dp(3), dp(4)) })
         return pic
     }
 
@@ -820,7 +788,7 @@ class MainActivity : Activity() {
                         animate().scaleX(0.97f).scaleY(0.97f).setDuration(90).withEndAction { show(Screen.READY) }.start()
                     }
                 }
-                rrow.addView(modelThumb(b, m, Color.parseColor(style.first)), lp(dp(96), dp(60)).apply { marginEnd = dp(12) })
+                rrow.addView(modelThumb(m, Color.parseColor(style.first)), lp(dp(96), dp(60)).apply { marginEnd = dp(12) })
                 rrow.addView(tv(m, 15f, if (selected) T.yellow else T.white, true), lp(0, -2, 1f))
                 rrow.addView(tv(if (selected) "✓" else "›", 18f, if (selected) T.yellow else T.muted, true), lp(-2, -2))
                 listBox.addView(rrow, lp(-1, -2).apply { bottomMargin = dp(8) })
@@ -829,11 +797,6 @@ class MainActivity : Activity() {
         }
         body.addView(searchBox("Model dhoondo") { fill(it) }, lp(-1, dp(48)).apply { bottomMargin = dp(12) })
         body.addView(listBox, lp(-1, -2))
-        val credits = Data.brands[b].orEmpty().mapNotNull { m -> Data.modelPhotos["$b|$m"]?.let { "$m: Pexels photo ${it.second}" } }
-        if (credits.isNotEmpty()) {
-            body.addView(tv("Photo credits (Pexels License, free)", 11f, T.muted, true).apply { setPadding(0, dp(14), 0, dp(2)) }, lp(-1, -2))
-            body.addView(tv(credits.joinToString("\n"), 10.5f, T.muted), lp(-1, -2))
-        }
         fill(pickQuery)
         setContentView(root)
     }

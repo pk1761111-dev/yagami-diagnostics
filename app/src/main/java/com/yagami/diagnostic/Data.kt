@@ -4,27 +4,6 @@ package com.yagami.diagnostic
 object Data {
 
     // brand -> (accent colour hex, two-letter monogram)
-    /** Bundled model photos (assets/models) — free under the Pexels License. "Brand|Model" -> (file, Pexels photo id). */
-    val modelPhotos: Map<String, Pair<String, Long>> = linkedMapOf(
-        "TVS|Apache RR 310" to ("tvs_apache_rr_310.jpg" to 12801272L),
-        "Bajaj|Pulsar NS200" to ("bajaj_pulsar_ns200.jpg" to 10327107L),
-        "Bajaj|Dominar 400" to ("bajaj_dominar_400.jpg" to 11192307L),
-        "Hero|Splendor Plus" to ("hero_splendor_plus.jpg" to 15408973L),
-        "Yamaha|MT-15" to ("yamaha_mt15.jpg" to 7432232L),
-        "Suzuki|Gixxer SF 150" to ("suzuki_gixxer_sf_150.jpg" to 14753052L),
-        "Royal Enfield|Classic 350" to ("re_classic_350.jpg" to 5661487L),
-        "Royal Enfield|Himalayan 411" to ("re_himalayan_411.jpg" to 18447626L),
-        "Royal Enfield|Interceptor 650" to ("re_interceptor_650.jpg" to 20567446L),
-        "Royal Enfield|Continental GT 650" to ("re_continental_gt_650.jpg" to 22845783L),
-        "Royal Enfield|Bullet 350" to ("re_bullet_350.jpg" to 18699398L),
-        "Royal Enfield|Hunter 350" to ("re_hunter_350.jpg" to 17944592L),
-        "Royal Enfield|Meteor 350" to ("re_meteor_350.jpg" to 22845706L),
-        "KTM|RC 125" to ("ktm_rc_125.jpg" to 11738089L),
-        "Yamaha|R15 V3" to ("yamaha_r15_v3.jpg" to 13031473L),
-        "KTM|Duke 390" to ("ktm_duke_390.jpg" to 36838994L),
-        "Kawasaki|Ninja 300" to ("kawasaki_ninja_300.jpg" to 36429142L),
-        "Yezdi|Scrambler" to ("yezdi_scrambler.jpg" to 14690872L)
-    )
 
     val brandStyle: Map<String, Pair<String, String>> = linkedMapOf(
         "TVS" to ("#1C8CF0" to "TVS"),
