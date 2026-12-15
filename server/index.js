@@ -44,8 +44,8 @@ async function initDb() {
 const FEATURES = ['scan', 'live', 'clear', 'freeze', 'ecu_info', 'actuator', 'abs', 'ai', 'products', 'report'];
 const FEATURE_NAMES = { scan: 'Read DTC / All ECU Scan', live: 'Live Data', clear: 'Clear DTC', freeze: 'Freeze Frame', ecu_info: 'ECU Info',
   actuator: 'Actuator Test', abs: 'ABS', ai: 'AI salah', products: 'Products', report: 'Report share' };
-// Subscription: Read DTC, Live data, AI salah, Products stay free; the rest is Pro. ₹99 / 30 days, 3-day trial for new users.
-const DEFAULT_PAYWALL = { enabled: true, pro_features: ['clear', 'freeze', 'ecu_info', 'actuator', 'abs', 'report'],
+// Subscription (off until the owner ticks "Paywall chalu" in /admin): Read DTC, Live data, AI salah, Products stay free; the rest is Pro. ₹99 / 30 days, 3-day trial for new users.
+const DEFAULT_PAYWALL = { enabled: false, pro_features: ['clear', 'freeze', 'ecu_info', 'actuator', 'abs', 'report'],
   price_text: '₹99 / mahina', amount_paise: 9900, days: 30, trial_days: 3, upi_id: '', upi_name: 'YAGAMI WIRE HARNESS', upgrade_whatsapp: '' };
 const RZP_ID = process.env.RAZORPAY_KEY_ID || '', RZP_SECRET = process.env.RAZORPAY_KEY_SECRET || '', RZP_HOOK = process.env.RAZORPAY_WEBHOOK_SECRET || '';
 const razorpayOn = () => !!(RZP_ID && RZP_SECRET);
