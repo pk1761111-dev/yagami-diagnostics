@@ -11,7 +11,9 @@ const j = async (path, opts = {}) => { const r = await fetch(B + path, opts); le
   await new Promise(r => setTimeout(r, 2500));
   const db = new Pool({ connectionString: process.env.DATABASE_URL });
   try {
-    let [c, me] = await j('/api/auth/register', { method: 'POST', body: JSON.stringify({ name: 'Test', phone: '9876543210', password: 'secret12' }) });
+    let [c, me] = await j('/api/me');
+    await db.query(`INSERT INTO settings (key,value) VALUES ('paywall','{"enabled":true}') ON CONFLICT (key) DO UPDATE SET value=EXCLUDED.value`);
+    [c, me] = await j('/api/auth/register', { method: 'POST', body: JSON.stringify({ name: 'Test', phone: '9876543210', password: 'secret12' }) });
     assert.strictEqual(c, 200); const tok = me.token; const H = { Authorization: 'Bearer ' + tok };
     assert.strictEqual(me.user.plan, 'trial'); assert.strictEqual(me.features.clear, true); assert.strictEqual(me.paywall.amount_paise, 9900);
     await db.query(`UPDATE users SET trial_until = now() - interval '1 hour'`);
