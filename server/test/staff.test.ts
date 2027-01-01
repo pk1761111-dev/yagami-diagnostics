@@ -117,6 +117,24 @@ describe('staff panel', () => {
     expect(JSON.stringify(r)).not.toMatch(/profit|pending|cost|7777/);
     expect((await st.get('/api/inventory/panel/days')).status).toBe(403);
   });
+  it('product lines: added, sold, left for staff; money in goods and profit for the owner', async () => {
+    const n = (await st.post('/api/inventory/staff/items', { name: 'V900', qty: 10 })).body.product;
+    expect((await lastNote())).toMatchObject({ link: '/panel' });
+    const one = (b: object) => st.post('/api/inventory/sales', { party_name: 'Ravi', items: [{ product_id: n.id, qty: 2, unit_price: 100 }], ...b });
+    await one({ pay_mode: 'credit', paid_method: 'cash' });
+    const cod = (await one({ pay_mode: 'cod', awb: 'SR00005555' })).body.sale;
+    const mine = (await st.get('/api/inventory/staff/home')).body.items.find((x: any) => x.id === n.id);
+    expect(mine).toMatchObject({ added: '10.000', sold: '4.000', stock_qty: '6.000' });
+    const row = async () => (await panel()).items.find((x: any) => x.id === n.id);
+    expect(await row()).toMatchObject({ cost_rate: null, invested: null });
+    await owner.patch(`/api/inventory/products/${n.id}`, { cost_rate: 60 });
+    expect(await row()).toMatchObject({ invested: '360.00', sold: '4.000', amount: '400.00', profit: '80.00', pending: '80.00' });
+    await owner.patch(`/api/inventory/products/${n.id}`, { cost_rate: 90 }); // dearer next lot: old sells keep their cost
+    expect(await row()).toMatchObject({ invested: '540.00', profit: '80.00', pending: '80.00' });
+    expect(Number((await panel()).invested.out)).toBe(120);
+    await st.post(`/api/inventory/sales/${cod.id}/status`, { status: 'rto', awb_last4: '5555' });
+    expect(await row()).toMatchObject({ sold: '2.000', stock_qty: '8.000', pending: '0.00' });
+  });
   it('only real browser push services are accepted', () => {
     expect(validEndpoint('https://fcm.googleapis.com/fcm/send/abc')).toBe(true);
     for (const u of ['http://fcm.googleapis.com/x', 'https://evil.com/x', 'https://fcm.googleapis.com.evil.com/x', 'https://127.0.0.1/x', 'https://fcm.googleapis.com:8443/x']) expect(validEndpoint(u)).toBe(false);

@@ -61,7 +61,7 @@ async function tellOwner(d: Db, a: { actor: string | null; action: string; entit
       high = true;
     } else if (a.action === 'product.create') {
       title = `Naya item: ${x.name}${Number(x.sale_rate) ? ` @ ${rs(x.sale_rate)}` : ''}`;
-      if (!Number(x.sale_rate)) { body = `${n(p.stock_qty)} ${p.unit} · rate aap daaliye`; high = true; }
+      if (!Number(x.sale_rate)) { body = `${n(p.stock_qty)} ${p.unit} · purchase rate aap daaliye`; high = true; link = '/panel'; }
     } else {
       const parts: string[] = [];
       if (b.sale_rate !== x.sale_rate) parts.push(`rate ${rs(b.sale_rate)} → ${rs(x.sale_rate)}`);

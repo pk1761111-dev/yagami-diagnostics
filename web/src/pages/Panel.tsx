@@ -20,17 +20,21 @@ export function Panel() {
   if (loading && !d) return <Loading />;
   if (error && !d) return <div className="page"><ErrorBox msg={error} /><button className="btn block" onClick={reload}>Dobara try karo</button></div>;
   if (!d) return null;
+  const missing = d.items.some((x: any) => x.cost_rate == null);
   return (
     <div className="page">
       <h1 className="mb">Mera panel</h1>
       <PushCard />
-      <CostCard items={d.items} onDone={refresh} />
       <div className="grid stats mb">
         <Stat label="Profit mil gaya" value={money(d.profit.amount)} sub="Ab tak, jinka paisa aa gaya" tone="green" />
         <Stat label="Profit pending" value={money(d.pending.amount)} sub={`COD ka ${money(d.pending.cod)} · UTR aane par judega`} tone="orange" to="/inventory?tab=orders&status=hold" />
+        <Stat label="Mera paisa laga hua" value={money(num(d.invested.stock) + num(d.invested.out))} sub={`Stock mein ${money(d.invested.stock)} · bheje maal mein ${money(d.invested.out)}`} tone="blue" />
+        <Stat label="Ab tak kul sell" value={money(d.sell.total_amount)} sub={`${num(d.sell.total_qty)} pc · ${d.sell.total_orders} order`} tone="yellow" to="/inventory?tab=sales" />
       </div>
-      {(d.profit.missing + d.pending.missing) > 0 && <div className="alert warn small">{d.profit.missing + d.pending.missing} order ka profit abhi nahi juda, kyunki item ki laagat nahi likhi.</div>}
+      {(d.profit.missing + d.pending.missing) > 0 && <div className="alert warn small">{d.profit.missing + d.pending.missing} order ka profit abhi nahi juda, kyunki item ka purchase rate nahi likha.</div>}
+      {missing && <Products items={d.items} onDone={refresh} />}
       <Daily tick={tick} />
+      {!missing && <Products items={d.items} onDone={refresh} />}
       <div className="card mb" style={{ borderColor: 'var(--green)' }}>
         <div className="muted" style={{ fontWeight: 700 }}>Account mein aaya paisa</div>
         <div style={{ fontFamily: 'var(--display)', fontSize: 46, fontWeight: 700, lineHeight: 1.1, color: 'var(--green)' }}>{money(d.money.balance)}</div>
@@ -45,8 +49,7 @@ export function Panel() {
       <div className="grid stats mb">
         <Stat label="Aaj ki sell" value={money(d.sell.today_amount)} sub={`${num(d.sell.today_qty)} pc · ${d.sell.today_orders} order`} tone="yellow" to="/inventory?tab=sales" />
         <Stat label="Is mahine ki sell" value={money(d.sell.month_amount)} sub={`${num(d.sell.month_qty)} pc · ${d.sell.month_orders} order`} tone="yellow" to="/inventory?tab=sales" />
-        <Stat label="Ab tak kul sell" value={money(d.sell.total_amount)} sub={`${num(d.sell.total_qty)} pc · ${d.sell.total_orders} order`} tone="blue" />
-        <Stat label="Bacha hua stock" value={`${num(d.stock.qty)} pc`} sub={`${money(d.stock.value)} ka maal`} tone="blue" to="/inventory" />
+        <Stat label="Bacha hua stock" value={`${num(d.stock.qty)} pc`} sub={`bechne par ${money(d.stock.value)}`} tone="blue" to="/inventory" />
       </div>
       <div className="card mb" style={{ borderColor: 'var(--orange)' }}>
         <div className="card-head"><h3>Abhi paisa nahi aaya</h3></div>
@@ -57,16 +60,6 @@ export function Panel() {
         </tbody></table>
         <Link className="btn sm mt" to="/inventory?tab=orders&status=hold">List dekho</Link>
         <div className="muted small mt">Ye paisa upar ke account ya profit mein nahi juda hai.</div>
-      </div>
-      <div className="card">
-        <div className="card-head"><h3>Kitna bika, kitna bacha</h3></div>
-        <table className="tbl">
-          <thead><tr><th>Item</th><th className="num">Bika</th><th className="num">Bacha</th><th className="num">Maal ₹</th></tr></thead>
-          <tbody>{d.items.map((x: any) => (
-            <tr key={x.id}><td><Link to={`/inventory?item=${x.id}`} style={{ fontWeight: 700, textDecoration: 'underline' }}>{x.name}</Link>{x.cost_rate == null && <div className="small" style={{ color: 'var(--orange)' }}>laagat nahi</div>}{!num(x.sale_rate) && <div className="small" style={{ color: 'var(--orange)' }}>rate nahi</div>}</td>
-              <td className="num">{num(x.sold)}</td><td className="num" style={{ color: num(x.stock_qty) ? undefined : 'var(--red)' }}>{num(x.stock_qty)}</td><td className="num">{money(x.value)}</td></tr>
-          ))}</tbody>
-        </table>
       </div>
     </div>
   );
@@ -107,33 +100,53 @@ function Daily({ tick }: { tick: number }) {
           </tbody>
         </table>
       ))}
-      <div className="muted small mt">Profit us din likha hai jis din sell hui. COD ka profit Pending mein rehta hai, UTR aate hi Profit mein aa jata hai.{t?.missing > 0 && ' * ya "laagat?" matlab item ki laagat nahi likhi.'}</div>
+      <div className="muted small mt">Profit us din likha hai jis din sell hui. COD ka profit Pending mein rehta hai, UTR aate hi Profit mein aa jata hai.{t?.missing > 0 && ' * ya "purchase?" matlab item ka purchase rate nahi likha.'}</div>
     </div>
   );
 }
 
-/** Asks for the cost of every item that has none: without it no profit can be shown. */
-function CostCard({ items, onDone }: { items: any[]; onDone: () => void }) {
-  const toast = useToast();
-  const [v, setV] = useState<Record<string, string>>({});
-  const [busy, setBusy] = useState('');
-  const need = items.filter((x) => x.cost_rate == null);
-  if (!need.length) return null;
-  const save = async (x: any) => {
-    setBusy(x.id);
-    try { await api.patch(`/inventory/products/${x.id}`, { cost_rate: v[x.id] }); toast(`${x.name} ki laagat likh di`); onDone(); } catch (e: any) { toast(e.message, 'err'); } finally { setBusy(''); }
-  };
+/** One block per product: purchase rate to fill in, money in it, pieces sold and left, sell and profit. */
+function Products({ items, onDone }: { items: any[]; onDone: () => void }) {
   return (
-    <div className="card mb" style={{ borderColor: 'var(--yellow)' }}>
-      <b>Profit dekhne ke liye laagat likhiye</b>
-      <div className="muted small mb">1 pc aapko kitne mein padta hai. Ek hi baar likhna hai. Staff ko nahi dikhega.</div>
-      {need.map((x) => (
-        <form key={x.id} onSubmit={(e) => { e.preventDefault(); save(x); }} style={{ display: 'grid', gridTemplateColumns: 'minmax(0,1fr) 110px auto', gap: 8, alignItems: 'center', marginBottom: 8 }}>
-          <div style={{ fontWeight: 700 }}>{x.name}<div className="muted small">{num(x.sale_rate) ? `rate ${money(x.sale_rate)}` : 'rate nahi'}</div></div>
-          <input className="input" inputMode="decimal" placeholder="₹" aria-label={`${x.name} ki laagat`} required value={v[x.id] ?? ''} onChange={(e) => setV({ ...v, [x.id]: e.target.value })} />
-          <button className="btn sm primary" disabled={busy === x.id}>Save</button>
-        </form>
-      ))}
+    <div className="card mb" style={{ paddingBottom: 4 }}>
+      <div className="card-head" style={{ marginBottom: 4 }}><h3>Product ka hisaab</h3></div>
+      <div className="muted small">Har product ke saamne likhiye ki 1 pc kitne mein kharida. Staff ko ye nahi dikhta.</div>
+      {items.length === 0 ? <Empty>Abhi koi product nahi.</Empty> : items.map((x) => <Product key={x.id} x={x} onDone={onDone} />)}
+    </div>
+  );
+}
+
+function Product({ x, onDone }: { x: any; onDone: () => void }) {
+  const toast = useToast();
+  const saved = x.cost_rate == null ? '' : String(num(x.cost_rate));
+  const [v, setV] = useState(saved);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => setV(saved), [saved]);
+  const dirty = v.trim() !== saved && v.trim() !== '';
+  const none = x.cost_rate == null;
+  const save = async () => {
+    setBusy(true);
+    try { await api.patch(`/inventory/products/${x.id}`, { cost_rate: v.trim() }); toast(`${x.name}: purchase rate ₹${v.trim()} save ho gaya`); onDone(); } catch (e: any) { toast(e.message, 'err'); } finally { setBusy(false); }
+  };
+  const cell = (label: string, val: string, color?: string) => <div><div className="muted small">{label}</div><div style={{ fontWeight: 700, color }}>{val}</div></div>;
+  const ask = '—';
+  return (
+    <div data-dirty={dirty} style={{ borderTop: '1px solid var(--line)', padding: '14px 0' }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+        <Link to={`/inventory?item=${x.id}`} style={{ flex: 1, fontWeight: 700, fontSize: 18, minWidth: 0 }}>{x.name}</Link>
+        <label htmlFor={`cost-${x.id}`} className="small" style={{ color: none ? 'var(--orange)' : 'var(--muted)', fontWeight: 600 }}>Purchase ₹</label>
+        <input id={`cost-${x.id}`} className="input" inputMode="decimal" value={v} onChange={(e) => setV(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && dirty && !busy) save(); }}
+          style={{ width: 92, minHeight: 44, padding: '8px 10px', borderColor: none ? 'var(--orange)' : undefined }} />
+        {dirty && <button className="btn sm primary" disabled={busy} onClick={save}>Save</button>}
+      </div>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0,1fr))', gap: '10px 8px', marginTop: 10 }}>
+        {cell('Bacha', `${num(x.stock_qty)} ${x.unit}`, num(x.stock_qty) ? undefined : 'var(--red)')}
+        {cell('Bika', `${num(x.sold)} ${x.unit}`)}
+        {cell('Paisa laga', none ? ask : money(x.invested), 'var(--blue)')}
+        {cell('Sell', money(x.amount), 'var(--yellow)')}
+        {cell('Profit', none ? ask : money(x.profit), num(x.profit) < 0 ? 'var(--red)' : 'var(--green)')}
+        {cell('Pending', none ? ask : money(x.pending), 'var(--orange)')}
+      </div>
     </div>
   );
 }

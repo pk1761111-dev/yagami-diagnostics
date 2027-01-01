@@ -180,7 +180,13 @@ function Stock({ items, onDone }: { items: any[]; onDone: () => void }) {
       <div className="card" style={{ padding: '4px 14px' }}>
         {items.length === 0 ? <Empty>Abhi koi item nahi. "Naya item" dabaiye.</Empty> : items.map((x) => (
           <div className="row" key={x.id}>
-            <div className="grow"><div className="title">{x.name}</div><div style={{ color: num(x.stock_qty) > 0 ? 'var(--green)' : 'var(--red)', fontWeight: 700, fontSize: 18 }}>{num(x.stock_qty)} {x.unit} bacha</div></div>
+            <div className="grow"><div className="title">{x.name}</div>
+              <div style={{ display: 'flex', gap: 18, marginTop: 4 }}>
+                <Count label="Aaya" v={x.added} />
+                <Count label="Bika" v={x.sold} color="var(--yellow)" />
+                <Count label="Bacha" v={x.stock_qty} color={num(x.stock_qty) > 0 ? 'var(--green)' : 'var(--red)'} />
+              </div>
+            </div>
             <button className="btn sm" onClick={() => open(x)}>+ Maal aaya</button>
           </div>
         ))}
@@ -198,6 +204,10 @@ function Stock({ items, onDone }: { items: any[]; onDone: () => void }) {
     </>
   );
 }
+
+const Count = ({ label, v, color }: { label: string; v: any; color?: string }) => (
+  <div><div className="muted small">{label}</div><div style={{ fontFamily: 'var(--display)', fontWeight: 700, fontSize: 24, lineHeight: 1.1, color }}>{num(v)}</div></div>
+);
 
 // ---------------------------------------------------------------- COD
 function Cod({ list, onDone }: { list: any[]; onDone: () => void }) {

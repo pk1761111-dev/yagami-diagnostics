@@ -229,7 +229,7 @@ function ProductForm({ p, onClose, onDone }: { p?: any; onClose: () => void; onD
             <input className="input" inputMode="decimal" value={f.sale_rate} onChange={set('sale_rate')} required disabled={rateLocked} placeholder="2500" />
           </Field>
         </div>
-        {!rateLocked && <Field label={`Laagat (₹ / ${f.unit})`} hint={<span className="hint">Aapko kitne mein padta hai. Profit isi se niklega. Staff ko nahi dikhta.</span>}><input className="input" inputMode="decimal" value={f.cost_rate} onChange={set('cost_rate')} /></Field>}
+        {!rateLocked && <Field label={`Purchase rate (₹ / ${f.unit})`} hint={<span className="hint">Aapne kitne mein kharida. Profit isi se niklega. Staff ko nahi dikhta.</span>}><input className="input" inputMode="decimal" value={f.cost_rate} onChange={set('cost_rate')} /></Field>}
         {!p && <div className="alert info"><b>Total: {money(total)}</b> <span className="muted small">({f.opening_qty || 0} × {money(f.sale_rate || 0)})</span></div>}
         <button type="button" className="btn sm ghost mb" onClick={() => setMore(!more)}>{more ? '▲ Kam details' : '▼ Aur details (zaroori nahi)'}</button>
         {more && (
@@ -306,7 +306,7 @@ function ProductDetail({ id, onClose, onChange }: { id: string; onClose: () => v
           <dl className="kv">
             <dt>SKU</dt><dd>{p.sku}</dd>
             <dt>Stock</dt><dd><b>{qtyFmt(p.stock_qty)} {p.unit}</b>{num(p.min_stock) > 0 && <span className="muted"> · min {qtyFmt(p.min_stock)}</span>}</dd>
-            <dt>Rate</dt><dd>{money(p.sale_rate)}{p.cost_rate && <span className="muted"> · laagat {money(p.cost_rate)}</span>}{p.mrp && <span className="muted"> · MRP {money(p.mrp)}</span>}</dd>
+            <dt>Rate</dt><dd>{money(p.sale_rate)}{p.cost_rate && <span className="muted"> · purchase {money(p.cost_rate)}</span>}{p.mrp && <span className="muted"> · MRP {money(p.mrp)}</span>}</dd>
             <dt>Stock value</dt><dd className="money yellow">{money(p.stock_value)}</dd>
             {p.vehicle_model && <><dt>Model</dt><dd>{p.vehicle_model}</dd></>}
             {p.location && <><dt>Jagah</dt><dd>{p.location}</dd></>}

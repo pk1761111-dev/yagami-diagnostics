@@ -22,7 +22,7 @@ export async function newerVersion(): Promise<string | null> {
 
 /** Someone is in the middle of an entry: never reload under them. */
 function working() {
-  if (document.querySelector('.backdrop')) return true;
+  if (document.querySelector('.backdrop, [data-dirty="true"]')) return true;
   return [...document.querySelectorAll<HTMLInputElement | HTMLSelectElement>('form input, form select, form textarea')]
     .some((e) => e.value.trim() !== '' && e.value !== '1');
 }

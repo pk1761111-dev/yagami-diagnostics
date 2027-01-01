@@ -211,6 +211,8 @@ inventoryRouter.patch('/products/:id', requireAuth(...MANAGERS), async (req, res
       [m.name, m.kind, m.unit, m.vehicle_model, m.location, m.sale_rate, m.cost_rate, m.mrp, m.min_stock, m.notes, m.active, before.id],
     );
     const after = r.rows[0];
+    // Sells made before any purchase rate was written take the first one, once. Later changes touch only new sells.
+    if (after.cost_rate != null) await c.query(`UPDATE sale_items SET cost_price=$1 WHERE product_id=$2 AND cost_price IS NULL`, [before.cost_rate ?? after.cost_rate, before.id]);
     await audit(c, { actor: u.id, action: 'product.update', entity: 'product', id: after.id, before, after, reason: b.reason, ip: req.ip });
     return after;
   });
@@ -473,7 +475,10 @@ inventoryRouter.post('/sales/:id/credit', requireAuth(...MANAGERS, 'seller'), as
 // ---------------------------------------------------------------- staff screen & owner panel
 /** Staff screen: pieces in stock, COD parcels still open, and the person's own sells today. No totals. */
 inventoryRouter.get('/staff/home', requireAuth('owner', 'seller'), async (req, res) => {
-  const items = (await q(`SELECT id, name, unit, stock_qty, sale_rate FROM products WHERE active ORDER BY lower(name)`)).rows;
+  const items = (await q(`SELECT p.id, p.name, p.unit, p.stock_qty, p.sale_rate,
+      COALESCE((SELECT SUM(qty) FROM stock_movements m WHERE m.product_id=p.id AND m.kind IN ('stock_in','adjust')),0)::numeric(14,3) AS added,
+      COALESCE((SELECT SUM(si.qty) FROM sale_items si JOIN sales s ON s.id=si.sale_id WHERE si.product_id=p.id AND s.status NOT IN ('rto','cancelled')),0)::numeric(14,3) AS sold
+    FROM products p WHERE p.active ORDER BY lower(p.name)`)).rows;
   const cols = `s.id, s.sale_no, s.party_name, s.party_mobile, s.city, s.pay_mode, s.status, s.total, s.created_at, s.delivered_at, s.credited_at, s.awb,
     (SELECT string_agg(p.name || ' ×' || trim_scale(si.qty)::text, ', ' ORDER BY si.id) FROM sale_items si JOIN products p ON p.id=si.product_id WHERE si.sale_id=s.id) AS items`;
   // The full AWB is not sent: the last 4 digits must be read from the parcel or courier app.
@@ -554,11 +559,21 @@ inventoryRouter.get('/panel', requireAuth('owner'), async (_req, res) => {
       count(*) FILTER (WHERE x.missing=0)::int AS counted, count(*) FILTER (WHERE x.missing>0)::int AS missing
     FROM sales s ${COST_JOIN}
     WHERE ${A} AND s.credited_at IS NOT NULL`);
+  // Per product. A short payment is shared over the lines of its order.
   const items = (await q(`SELECT p.id, p.name, p.unit, p.stock_qty, p.sale_rate, p.cost_rate, (p.stock_qty*p.sale_rate)::numeric(14,2) AS value,
-      COALESCE((SELECT SUM(si.qty) FROM sale_items si JOIN sales s ON s.id=si.sale_id WHERE si.product_id=p.id AND ${A}),0)::numeric(14,3) AS sold
-    FROM products p WHERE p.active ORDER BY lower(p.name)`)).rows;
+      (p.stock_qty*p.cost_rate)::numeric(14,2) AS invested, COALESCE(l.sold,0)::numeric(14,3) AS sold, COALESCE(l.amount,0)::numeric(14,2) AS amount,
+      COALESCE(l.profit,0)::numeric(14,2) AS profit, COALESCE(l.pending,0)::numeric(14,2) AS pending
+    FROM products p LEFT JOIN (
+      SELECT si.product_id, SUM(si.qty) AS sold, SUM(si.line_total) AS amount,
+             SUM(si.line_total * COALESCE(s.credit_amount / NULLIF(s.total,0), 1) - si.qty*COALESCE(si.cost_price, c.cost_rate)) FILTER (WHERE s.credited_at IS NOT NULL) AS profit,
+             SUM(si.line_total - si.qty*COALESCE(si.cost_price, c.cost_rate)) FILTER (WHERE s.credited_at IS NULL) AS pending
+        FROM sale_items si JOIN sales s ON s.id=si.sale_id JOIN products c ON c.id=si.product_id WHERE ${A} GROUP BY 1) l ON l.product_id=p.id
+    WHERE p.active ORDER BY (p.cost_rate IS NULL) DESC, lower(p.name)`)).rows;
+  // The Owner's own money in goods: what is in the godown, and what has gone out but is not paid for yet.
+  const invested = await one(`SELECT COALESCE((SELECT SUM(stock_qty*cost_rate) FROM products WHERE active),0)::numeric(14,2) AS stock,
+      COALESCE((SELECT SUM(si.qty*COALESCE(si.cost_price,p.cost_rate)) FROM sale_items si JOIN sales s ON s.id=si.sale_id JOIN products p ON p.id=si.product_id WHERE sale_held(s.status, s.credited_at)),0)::numeric(14,2) AS out`);
   const stock = await one(`SELECT COALESCE(SUM(stock_qty),0)::numeric(14,3) AS qty, COALESCE(SUM(stock_qty*sale_rate),0)::numeric(14,2) AS value FROM products WHERE active`);
-  res.json({ sell, money, hold, profit, pending, items, stock });
+  res.json({ sell, money, hold, profit, pending, items, stock, invested });
 });
 
 // ---------------------------------------------------------------- sales register & customers
