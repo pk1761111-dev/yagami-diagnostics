@@ -10,3 +10,9 @@ android/app/build/
 android/local.properties
 android/keystore/
 android/keystore.properties
+
+android-stock/.gradle/
+android-stock/build/
+android-stock/app/build/
+android-stock/keystore/
+android-stock/keystore.properties

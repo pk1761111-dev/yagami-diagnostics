@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
-import { agentFor, makeUser, resetDb } from './helpers.js';
+import request from 'supertest';
+import { app, agentFor, makeUser, resetDb } from './helpers.js';
 import { pool } from '../src/lib/db.js';
 import { istToday } from '../src/lib/util.js';
 import { validEndpoint } from '../src/lib/webpush.js';
@@ -96,4 +97,10 @@ describe('staff panel', () => {
     expect(validEndpoint('https://fcm.googleapis.com/fcm/send/abc')).toBe(true);
     for (const u of ['http://fcm.googleapis.com/x', 'https://evil.com/x', 'https://fcm.googleapis.com.evil.com/x', 'https://127.0.0.1/x', 'https://fcm.googleapis.com:8443/x']) expect(validEndpoint(u)).toBe(false);
   });
+});
+
+it('the Android app link file is public JSON', async () => {
+  const r = await request(app).get('/.well-known/assetlinks.json');
+  expect(r.headers['content-type']).toContain('application/json');
+  expect(r.body[0].target.package_name).toBe('in.yagami.stock');
 });

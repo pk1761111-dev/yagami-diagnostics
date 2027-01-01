@@ -91,6 +91,17 @@ export function buildApp() {
   app.use('/api/backup', backupRouter);
   app.use('/api', (_req, _res, next) => next(new HttpError(404, 'Not found')));
 
+  // Links the YAGAMI Stock Android app (android-stock/) to this site, so it opens full screen and owns its alerts.
+  app.get('/.well-known/assetlinks.json', (_req, res) => {
+    res.json([{
+      relation: ['delegate_permission/common.handle_all_urls'],
+      target: {
+        namespace: 'android_app', package_name: 'in.yagami.stock',
+        sha256_cert_fingerprints: ['A4:1F:D0:C4:0A:86:EB:8E:BC:EE:0F:54:0B:0D:79:E4:7E:9A:D7:9F:12:7B:61:CE:A5:5E:89:65:B8:D6:05:32'],
+      },
+    }]);
+  });
+
   // Serve the built PWA
   const dist = path.resolve(config.webDist);
   if (fs.existsSync(dist)) {
