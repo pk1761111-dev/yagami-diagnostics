@@ -93,6 +93,30 @@ describe('staff panel', () => {
     await st.post('/api/inventory/sales', { party_name: 'Sita', pay_mode: 'credit', paid_method: 'cash', items: [{ product_id: x.id, qty: 1, unit_price: 900 }] });
     expect((await panel()).profit).toMatchObject({ amount: before, missing: 1 });
   });
+  it('daily lines: COD profit waits in pending and moves to profit on the UTR', async () => {
+    const day = async () => (await owner.get('/api/inventory/panel/days')).body;
+    const a0 = await day();
+    const s = (await sell({ pay_mode: 'cod', awb: 'SR00004444' })).body.sale; // cost is 450 now, sold at 500
+    const a1 = await day();
+    expect(a1.days[0].day).toBe(istToday());
+    expect(Number(a1.total.amount) - Number(a0.total.amount)).toBe(500);
+    expect([a1.total.pending, a1.total.profit]).toEqual(['50.00', a0.total.profit]);
+    expect((await panel()).pending).toMatchObject({ amount: '50.00', cod: '50.00' });
+    await st.post(`/api/inventory/sales/${s.id}/status`, { status: 'delivered', awb_last4: '4444' });
+    expect((await day()).total.pending).toBe('50.00'); // delivered alone is not money
+    expect((await pay(s.id, { utr: 'UTRDAY1' })).status).toBe(200);
+    const a2 = await day();
+    expect([a2.total.pending, Number(a2.total.profit) - Number(a0.total.profit)]).toEqual(['0.00', 50]);
+    expect((await owner.get('/api/inventory/panel/days?month=2020-01')).body.days).toEqual([]);
+  });
+  it('staff see their own daily sell only, never profit', async () => {
+    await owner.post('/api/inventory/sales', { party_name: 'Owner sale', pay_mode: 'credit', paid_method: 'cash', items: [{ product_id: item.id, qty: 1, unit_price: 7777 }] });
+    const r = (await st.get('/api/inventory/staff/home')).body;
+    const mine = (await pool.query(`SELECT SUM(total)::text t FROM sales s JOIN users u ON u.id=s.created_by WHERE u.username='pooja' AND s.status NOT IN ('rto','cancelled')`)).rows[0].t;
+    expect(r.days[0]).toMatchObject({ day: istToday(), amount: mine });
+    expect(JSON.stringify(r)).not.toMatch(/profit|pending|cost|7777/);
+    expect((await st.get('/api/inventory/panel/days')).status).toBe(403);
+  });
   it('only real browser push services are accepted', () => {
     expect(validEndpoint('https://fcm.googleapis.com/fcm/send/abc')).toBe(true);
     for (const u of ['http://fcm.googleapis.com/x', 'https://evil.com/x', 'https://fcm.googleapis.com.evil.com/x', 'https://127.0.0.1/x', 'https://fcm.googleapis.com:8443/x']) expect(validEndpoint(u)).toBe(false);

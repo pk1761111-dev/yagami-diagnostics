@@ -33,7 +33,7 @@ export function StaffShell() {
         <div className="page" style={{ maxWidth: 640 }}>
           {error && <><ErrorBox msg={error} /><button className="btn block" onClick={reload}>Dobara try karo</button></>}
           {loading && !data ? <Loading /> : data && (
-            tab === 'sell' ? <Sell items={data.items} today={data.today} onDone={reload} />
+            tab === 'sell' ? <Sell items={data.items} today={data.today} days={data.days} onDone={reload} />
               : tab === 'stock' ? <Stock items={data.items} onDone={reload} />
               : <Cod list={data.cod} onDone={reload} />
           )}
@@ -52,7 +52,7 @@ export function StaffShell() {
 }
 
 // ---------------------------------------------------------------- sell
-function Sell({ items, today, onDone }: { items: any[]; today: any[]; onDone: () => void }) {
+function Sell({ items, today, days, onDone }: { items: any[]; today: any[]; days: any[]; onDone: () => void }) {
   const toast = useToast();
   const blank = { product_id: '', qty: '1', price: '', party_name: '', party_mobile: '', city: '', awb: '', utr: '' };
   const [f, setF] = useState(blank);
@@ -87,8 +87,13 @@ function Sell({ items, today, onDone }: { items: any[]; today: any[]; onDone: ()
       onDone();
     } catch (e: any) { toast(e.message, 'err'); setCheck(false); } finally { setBusy(false); }
   };
+  const t = days.find((d) => d.day === todayIST());
   return (
     <>
+      <div className="card mb" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12 }}>
+        <div><div style={{ fontWeight: 700 }}>Aaj meri sell</div><div className="muted small">{num(t?.qty)} pc · {t?.orders ?? 0} order</div></div>
+        <div style={{ fontFamily: 'var(--display)', fontSize: 34, fontWeight: 700, color: 'var(--yellow)' }}>{money(t?.amount)}</div>
+      </div>
       <h1 className="mb">Sell daalo</h1>
       <form className="card mb" onSubmit={next}>
         <Field label="Kya becha" required>
@@ -121,6 +126,14 @@ function Sell({ items, today, onDone }: { items: any[]; today: any[]; onDone: ()
             <div className="right"><div className="money">{money(s.total)}</div><span className="badge">{s.status === 'rto' ? 'RTO' : s.status === 'cancelled' ? 'Cancel' : s.pay_mode === 'cod' ? 'COD' : 'Paid'}</span></div>
           </div>
         ))}
+      </div>
+      <h3 className="mb mt">Roz ki meri sell</h3>
+      <div className="card" style={{ padding: '4px 14px' }}>
+        {days.length === 0 ? <Empty>Pehli sell daalte hi yahan dikhegi.</Empty> : (
+          <table className="tbl"><thead><tr><th>Din</th><th className="num">Pc</th><th className="num">Sell</th></tr></thead>
+            <tbody>{days.map((d) => <tr key={d.day}><td>{d.day === todayIST() ? 'Aaj' : dateOnly(d.day)}</td><td className="num">{num(d.qty)}</td><td className="num"><b>{money(d.amount)}</b></td></tr>)}</tbody>
+          </table>
+        )}
       </div>
       {check && p && (
         <Modal title="Ek baar dekh lo" onClose={() => setCheck(false)}>

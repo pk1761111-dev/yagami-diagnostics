@@ -1,15 +1,17 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { api, money } from '../api';
-import { ErrorBox, Loading, Stat, useLoad, useToast } from '../ui';
+import { api, dateOnly, money, todayIST } from '../api';
+import { Empty, ErrorBox, Loading, Stat, useLoad, useToast } from '../ui';
 
 const num = (v: any) => Number(v ?? 0);
 
 /** Owner panel: how much was sold, how much money is in, what is still in COD, and what is left. */
 export function Panel() {
   const { data: d, error, loading, reload } = useLoad(() => api.get('/inventory/panel'), []);
+  const [tick, setTick] = useState(0);
+  const refresh = () => { reload(); setTick((t) => t + 1); };
   useEffect(() => {
-    const h = () => { if (!document.hidden) reload(); };
+    const h = () => { if (!document.hidden) refresh(); };
     window.addEventListener('yg:notification', h);
     document.addEventListener('visibilitychange', h);
     return () => { window.removeEventListener('yg:notification', h); document.removeEventListener('visibilitychange', h); };
@@ -18,11 +20,17 @@ export function Panel() {
   if (loading && !d) return <Loading />;
   if (error && !d) return <div className="page"><ErrorBox msg={error} /><button className="btn block" onClick={reload}>Dobara try karo</button></div>;
   if (!d) return null;
-  const noCost = d.profit.missing > 0;
   return (
     <div className="page">
       <h1 className="mb">Mera panel</h1>
       <PushCard />
+      <CostCard items={d.items} onDone={refresh} />
+      <div className="grid stats mb">
+        <Stat label="Profit mil gaya" value={money(d.profit.amount)} sub="Ab tak, jinka paisa aa gaya" tone="green" />
+        <Stat label="Profit pending" value={money(d.pending.amount)} sub={`COD ka ${money(d.pending.cod)} · UTR aane par judega`} tone="orange" to="/inventory?tab=orders&status=hold" />
+      </div>
+      {(d.profit.missing + d.pending.missing) > 0 && <div className="alert warn small">{d.profit.missing + d.pending.missing} order ka profit abhi nahi juda, kyunki item ki laagat nahi likhi.</div>}
+      <Daily tick={tick} />
       <div className="card mb" style={{ borderColor: 'var(--green)' }}>
         <div className="muted" style={{ fontWeight: 700 }}>Account mein aaya paisa</div>
         <div style={{ fontFamily: 'var(--display)', fontSize: 46, fontWeight: 700, lineHeight: 1.1, color: 'var(--green)' }}>{money(d.money.balance)}</div>
@@ -50,12 +58,6 @@ export function Panel() {
         <Link className="btn sm mt" to="/inventory?tab=orders&status=hold">List dekho</Link>
         <div className="muted small mt">Ye paisa upar ke account ya profit mein nahi juda hai.</div>
       </div>
-      <div className="card mb">
-        <div className="card-head"><h3>Profit</h3></div>
-        {d.profit.counted > 0 && <><div className="money green" style={{ fontSize: 32 }}>{money(d.profit.amount)}</div><div className="muted small">Is mahine {money(d.profit.month)} · sirf jinka paisa aa chuka hai</div></>}
-        {noCost && <div className="alert warn small mt" style={{ marginBottom: 0 }}>{d.profit.missing} order ka profit nahi jud paya, kyunki item ki laagat nahi likhi. Neeche item dabakar "Badlein" mein laagat daaliye.</div>}
-        {!d.profit.counted && !noCost && <div className="muted">Pehla paisa aate hi yahan dikhega.</div>}
-      </div>
       <div className="card">
         <div className="card-head"><h3>Kitna bika, kitna bacha</h3></div>
         <table className="tbl">
@@ -66,6 +68,72 @@ export function Panel() {
           ))}</tbody>
         </table>
       </div>
+    </div>
+  );
+}
+
+const shift = (m: string, by: number) => { const [y, mo] = m.split('-').map(Number); return new Date(Date.UTC(y, mo - 1 + by, 1)).toISOString().slice(0, 7); };
+
+/** Sell, profit received and profit still pending, one line per day. */
+function Daily({ tick }: { tick: number }) {
+  const now = todayIST().slice(0, 7);
+  const [month, setMonth] = useState(now);
+  const { data, error, loading } = useLoad(() => api.get(`/inventory/panel/days?month=${month}`), [month, tick]);
+  const name = new Date(`${month}-15T00:00:00Z`).toLocaleDateString('en-IN', { month: 'long', year: 'numeric', timeZone: 'UTC' });
+  const t = data?.total;
+  const pend = (v: any) => (num(v) ? <span style={{ color: 'var(--orange)' }}>{money(v)}</span> : <span className="muted">₹0</span>);
+  return (
+    <div className="card mb">
+      <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 8 }}>
+        <h3 style={{ flex: 1 }}>Roz ka hisaab</h3>
+        <button className="btn sm ghost" onClick={() => setMonth(shift(month, -1))} aria-label="Pichhla mahina">◀</button>
+        <b className="small">{name}</b>
+        <button className="btn sm ghost" disabled={month >= now} onClick={() => setMonth(shift(month, 1))} aria-label="Agla mahina">▶</button>
+      </div>
+      {error && <ErrorBox msg={error} />}
+      {loading && !data ? <Loading /> : data && (data.days.length === 0 ? <Empty>Is mahine abhi koi sell nahi.</Empty> : (
+        <table className="tbl" style={{ fontSize: 14 }}>
+          <thead><tr><th>Din</th><th className="num">Sell</th><th className="num">Profit</th><th className="num">Pending</th></tr></thead>
+          <tbody>
+            {data.days.map((x: any) => (
+              <tr key={x.day}>
+                <td style={{ whiteSpace: 'nowrap' }}><b>{x.day === todayIST() ? 'Aaj' : dateOnly(x.day).slice(0, 6)}</b><div className="muted small">{num(x.qty)} pc</div></td>
+                <td className="num">{money(x.amount)}</td>
+                <td className="num">{x.missing === x.orders ? <span className="small" style={{ color: 'var(--orange)' }}>laagat?</span> : <b style={{ color: num(x.profit) < 0 ? 'var(--red)' : 'var(--green)' }}>{money(x.profit)}{x.missing > 0 && '*'}</b>}</td>
+                <td className="num">{x.missing === x.orders ? '—' : pend(x.pending)}</td>
+              </tr>
+            ))}
+            <tr><td><b>Total</b></td><td className="num"><b>{money(t.amount)}</b></td><td className="num"><b style={{ color: 'var(--green)' }}>{money(t.profit)}</b></td><td className="num"><b>{pend(t.pending)}</b></td></tr>
+          </tbody>
+        </table>
+      ))}
+      <div className="muted small mt">Profit us din likha hai jis din sell hui. COD ka profit Pending mein rehta hai, UTR aate hi Profit mein aa jata hai.{t?.missing > 0 && ' * ya "laagat?" matlab item ki laagat nahi likhi.'}</div>
+    </div>
+  );
+}
+
+/** Asks for the cost of every item that has none: without it no profit can be shown. */
+function CostCard({ items, onDone }: { items: any[]; onDone: () => void }) {
+  const toast = useToast();
+  const [v, setV] = useState<Record<string, string>>({});
+  const [busy, setBusy] = useState('');
+  const need = items.filter((x) => x.cost_rate == null);
+  if (!need.length) return null;
+  const save = async (x: any) => {
+    setBusy(x.id);
+    try { await api.patch(`/inventory/products/${x.id}`, { cost_rate: v[x.id] }); toast(`${x.name} ki laagat likh di`); onDone(); } catch (e: any) { toast(e.message, 'err'); } finally { setBusy(''); }
+  };
+  return (
+    <div className="card mb" style={{ borderColor: 'var(--yellow)' }}>
+      <b>Profit dekhne ke liye laagat likhiye</b>
+      <div className="muted small mb">1 pc aapko kitne mein padta hai. Ek hi baar likhna hai. Staff ko nahi dikhega.</div>
+      {need.map((x) => (
+        <form key={x.id} onSubmit={(e) => { e.preventDefault(); save(x); }} style={{ display: 'grid', gridTemplateColumns: 'minmax(0,1fr) 110px auto', gap: 8, alignItems: 'center', marginBottom: 8 }}>
+          <div style={{ fontWeight: 700 }}>{x.name}<div className="muted small">{num(x.sale_rate) ? `rate ${money(x.sale_rate)}` : 'rate nahi'}</div></div>
+          <input className="input" inputMode="decimal" placeholder="₹" aria-label={`${x.name} ki laagat`} required value={v[x.id] ?? ''} onChange={(e) => setV({ ...v, [x.id]: e.target.value })} />
+          <button className="btn sm primary" disabled={busy === x.id}>Save</button>
+        </form>
+      ))}
     </div>
   );
 }

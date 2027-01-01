@@ -480,7 +480,13 @@ inventoryRouter.get('/staff/home', requireAuth('owner', 'seller'), async (req, r
   const cod = (await q(`SELECT ${cols} FROM sales s WHERE s.pay_mode='cod' AND sale_held(s.status, s.credited_at) ORDER BY (s.status='delivered') DESC, s.created_at LIMIT 500`)).rows
     .map(({ awb, ...x }: any) => ({ ...x, awb_hint: awb ? `${String(awb).slice(0, -4)}••••` : null }));
   const today = (await q(`SELECT ${cols} FROM sales s WHERE s.created_by=$1 AND ist_date(s.created_at)=ist_today() ORDER BY s.created_at DESC`, [req.user!.id])).rows;
-  res.json({ items, cod, today });
+  // Only this person's own sells, day by day. No profit, no other staff, no money received.
+  const days = (await q(
+    `SELECT to_char(ist_date(s.created_at),'YYYY-MM-DD') AS day, count(*)::int AS orders, SUM(s.total)::numeric(14,2) AS amount,
+            SUM((SELECT SUM(qty) FROM sale_items WHERE sale_id=s.id))::numeric(14,3) AS qty
+       FROM sales s WHERE s.created_by=$1 AND s.status NOT IN ('rto','cancelled') AND ist_date(s.created_at) > ist_today() - 31
+      GROUP BY 1 ORDER BY 1 DESC`, [req.user!.id])).rows;
+  res.json({ items, cod, today, days });
 });
 
 /** Staff can add a new item with its pieces. The rate stays 0 until the Owner sets it. */
@@ -495,6 +501,27 @@ inventoryRouter.post('/staff/items', requireAuth('owner', 'seller'), async (req,
     return after;
   });
   res.status(201).json({ product: { id: p.id, name: p.name, unit: p.unit, stock_qty: p.stock_qty } });
+});
+
+/** Cost of one sale, and how many of its lines have no cost written yet. */
+const COST_JOIN = `JOIN LATERAL (SELECT SUM(si.qty) AS qty, SUM(si.qty * COALESCE(si.cost_price, p.cost_rate)) AS cost, count(*) FILTER (WHERE COALESCE(si.cost_price, p.cost_rate) IS NULL) AS missing
+      FROM sale_items si JOIN products p ON p.id=si.product_id WHERE si.sale_id=s.id) x ON true`;
+
+/**
+ * Day by day for one month, by the day of the sell. A sell's profit sits in "pending" until its money
+ * is in (COD: delivered + UTR) and then moves to "profit" on the same day's line.
+ */
+inventoryRouter.get('/panel/days', requireAuth('owner'), async (req, res) => {
+  const { month } = z.object({ month: z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/).optional() }).parse(req.query);
+  const m = month ?? (await one(`SELECT to_char(ist_today(), 'YYYY-MM') AS m`))!.m;
+  const cols = `count(*)::int AS orders, COALESCE(SUM(x.qty),0)::numeric(14,3) AS qty, COALESCE(SUM(s.total),0)::numeric(14,2) AS amount,
+      COALESCE(SUM(s.credit_amount - x.cost) FILTER (WHERE s.credited_at IS NOT NULL AND x.missing=0),0)::numeric(14,2) AS profit,
+      COALESCE(SUM(s.total - x.cost) FILTER (WHERE s.credited_at IS NULL AND x.missing=0),0)::numeric(14,2) AS pending,
+      count(*) FILTER (WHERE x.missing>0)::int AS missing`;
+  const from = `FROM sales s ${COST_JOIN} WHERE s.status NOT IN ('rto','cancelled')
+      AND ist_date(s.created_at) >= to_date($1,'YYYY-MM') AND ist_date(s.created_at) < (to_date($1,'YYYY-MM') + interval '1 month')`;
+  const days = (await q(`SELECT to_char(ist_date(s.created_at),'YYYY-MM-DD') AS day, ${cols} ${from} GROUP BY 1 ORDER BY 1 DESC`, [m])).rows;
+  res.json({ month: m, days, total: await one(`SELECT ${cols} ${from}`, [m]) });
 });
 
 /**
@@ -518,17 +545,20 @@ inventoryRouter.get('/panel', requireAuth('owner'), async (_req, res) => {
   const way = `s.pay_mode='cod' AND s.status<>'delivered'`, due = `s.pay_mode='cod' AND s.status='delivered'`, oth = `s.pay_mode<>'cod'`;
   const hold = await one(`SELECT ${held(way)} AS way_n, ${heldSum(way)} AS way, ${held(due)} AS due_n, ${heldSum(due)} AS due, ${held(oth)} AS other_n, ${heldSum(oth)} AS other
     FROM sales s WHERE sale_held(s.status, s.credited_at)`);
+  const pending = await one(`SELECT COALESCE(SUM(s.total - x.cost) FILTER (WHERE x.missing=0),0)::numeric(14,2) AS amount,
+      COALESCE(SUM(s.total - x.cost) FILTER (WHERE x.missing=0 AND s.pay_mode='cod'),0)::numeric(14,2) AS cod,
+      count(*)::int AS orders, count(*) FILTER (WHERE x.missing>0)::int AS missing
+    FROM sales s ${COST_JOIN} WHERE sale_held(s.status, s.credited_at)`);
   const profit = await one(`SELECT COALESCE(SUM(s.credit_amount - x.cost) FILTER (WHERE x.missing=0),0)::numeric(14,2) AS amount,
       COALESCE(SUM(s.credit_amount - x.cost) FILTER (WHERE x.missing=0 AND ist_date(s.credited_at) >= date_trunc('month', ist_today())),0)::numeric(14,2) AS month,
       count(*) FILTER (WHERE x.missing=0)::int AS counted, count(*) FILTER (WHERE x.missing>0)::int AS missing
-    FROM sales s JOIN LATERAL (SELECT SUM(si.qty * COALESCE(si.cost_price, p.cost_rate)) AS cost, count(*) FILTER (WHERE COALESCE(si.cost_price, p.cost_rate) IS NULL) AS missing
-      FROM sale_items si JOIN products p ON p.id=si.product_id WHERE si.sale_id=s.id) x ON true
+    FROM sales s ${COST_JOIN}
     WHERE ${A} AND s.credited_at IS NOT NULL`);
   const items = (await q(`SELECT p.id, p.name, p.unit, p.stock_qty, p.sale_rate, p.cost_rate, (p.stock_qty*p.sale_rate)::numeric(14,2) AS value,
       COALESCE((SELECT SUM(si.qty) FROM sale_items si JOIN sales s ON s.id=si.sale_id WHERE si.product_id=p.id AND ${A}),0)::numeric(14,3) AS sold
     FROM products p WHERE p.active ORDER BY lower(p.name)`)).rows;
   const stock = await one(`SELECT COALESCE(SUM(stock_qty),0)::numeric(14,3) AS qty, COALESCE(SUM(stock_qty*sale_rate),0)::numeric(14,2) AS value FROM products WHERE active`);
-  res.json({ sell, money, hold, profit, items, stock });
+  res.json({ sell, money, hold, profit, pending, items, stock });
 });
 
 // ---------------------------------------------------------------- sales register & customers
