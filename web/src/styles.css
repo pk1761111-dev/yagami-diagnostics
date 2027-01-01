@@ -230,3 +230,11 @@ table.tbl { width: 100%; border-collapse: collapse; font-size: 14.5px; }
 .wa-btn { background: rgba(37, 211, 102, 0.12); border-color: rgba(37, 211, 102, 0.4); color: #25d366; }
 .bar { height: 8px; border-radius: 4px; background: var(--bg-2); overflow: hidden; }
 .bar i { display: block; height: 100%; background: var(--yellow); border-radius: 4px; }
+
+/* Full brand name on one line beside the header buttons, down to a 360px phone. */
+@media (max-width: 959px) {
+  .topbar { gap: 8px; }
+  .topbar .brand { gap: 8px; font-size: 17px; letter-spacing: 0.01em; white-space: nowrap; }
+  .topbar .brand img { width: 38px; height: 38px; }
+  .topbar .brand small { margin-top: -2px; }
+}

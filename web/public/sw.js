@@ -1,7 +1,7 @@
 // App-shell service worker. API calls are NEVER cached (always live data).
-const CACHE = 'yagami-shell-v2';
+const CACHE = 'yagami-shell-v3';
 self.addEventListener('install', (e) => {
-  e.waitUntil(caches.open(CACHE).then((c) => c.addAll(['/', '/manifest.webmanifest', '/icons/icon-192.png'])));
+  e.waitUntil(caches.open(CACHE).then((c) => c.addAll(['/', '/manifest.webmanifest', '/icons/autotech-192.png'])));
   self.skipWaiting();
 });
 self.addEventListener('activate', (e) => {
@@ -27,7 +27,7 @@ self.addEventListener('fetch', (e) => {
 self.addEventListener('push', (e) => {
   let n = {};
   try { n = e.data.json(); } catch { /* show a plain alert */ }
-  e.waitUntil(self.registration.showNotification(n.title || 'YAGAMI', { body: n.body || '', icon: '/icons/icon-192.png', badge: '/icons/icon-192.png', tag: 'yg-' + (n.id || Date.now()), data: { link: n.link || '/' } }));
+  e.waitUntil(self.registration.showNotification(n.title || 'Yagami Autotech', { body: n.body || '', icon: '/icons/autotech-192.png', badge: '/icons/autotech-badge.png', tag: 'yg-' + (n.id || Date.now()), data: { link: n.link || '/' } }));
 });
 self.addEventListener('notificationclick', (e) => {
   e.notification.close();

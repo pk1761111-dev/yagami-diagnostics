@@ -86,7 +86,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       setUnread((x) => x + 1);
       if (soundRef.current) beep(n.priority === 'high');
       if (document.hidden && 'Notification' in window && Notification.permission === 'granted') {
-        try { new Notification(n.title, { body: n.body ?? '', icon: '/icons/icon-192.png', tag: `yg-${n.id}` }); } catch { /* ignore */ }
+        try { new Notification(n.title, { body: n.body ?? '', icon: '/icons/autotech-192.png', tag: `yg-${n.id}` }); } catch { /* ignore */ }
       }
       window.dispatchEvent(new CustomEvent('yg:notification', { detail: n }));
     });

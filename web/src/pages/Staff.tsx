@@ -24,7 +24,7 @@ export function StaffShell() {
   return (
     <div className="main">
       <header className="topbar">
-        <div className="brand"><img src="/icons/icon-192.png" alt="" /><div>YAGAMI<small>{user!.name}</small></div></div>
+        <div className="brand"><img src="/icons/autotech-192.png" alt="" /><div>YAGAMI <b>AUTOTECH</b><small>{user!.name}</small></div></div>
         <div className="spacer" />
         <button className="btn sm ghost" onClick={() => setTab('password')}>Password</button>
         <button className="icon-btn" onClick={logout} aria-label="Log out"><Icon name="logout" size={20} /></button>

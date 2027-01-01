@@ -1,5 +1,6 @@
 <resources>
-    <string name="app_name">YAGAMI Stock</string>
+    <string name="app_name">Yagami Autotech</string>
     <string name="asset_statements" translatable="false">[{\"relation\":[\"delegate_permission/common.handle_all_urls\"],\"target\":{\"namespace\":\"web\",\"site\":\"https://yagami-crm.onrender.com\"}}]</string>
     <color name="navy">#0A1020</color>
+    <color name="white">#FFFFFF</color>
 </resources>

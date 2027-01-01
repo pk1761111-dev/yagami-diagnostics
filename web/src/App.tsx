@@ -53,8 +53,8 @@ function Shell() {
   const isOn = (n: NavItem) => (n.tab ? curTab === n.tab : loc.pathname === n.to);
   const brand = (
     <div className="brand">
-      <img src="/icons/icon-192.png" alt="" />
-      <div>YAGAMI <b>AI</b><small>Stock &amp; Payment Control</small></div>
+      <img src="/icons/autotech-192.png" alt="" />
+      <div>YAGAMI <b>AUTOTECH</b><small>Stock &amp; Payment</small></div>
     </div>
   );
   return (

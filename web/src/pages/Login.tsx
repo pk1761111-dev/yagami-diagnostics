@@ -26,10 +26,10 @@ export function Login() {
     <div className="login-wrap">
       <form className="login" onSubmit={submit}>
         <div className="logo">
-          <img src="/icons/icon-512.png" alt="YAGAMI" />
-          <h1>YAGAMI <b>AI</b></h1>
+          <img src="/icons/autotech-512.png" alt="Yagami Autotech logo" />
+          <h1>YAGAMI <b>AUTOTECH</b></h1>
           <div className="stripe" />
-          <div className="muted">Sales &amp; Payment Control · YAGAMI WIRE HARNESS</div>
+          <div className="muted">Stock aur Payment</div>
         </div>
         <div className="card">
           {err && <ErrorBox msg={err} />}

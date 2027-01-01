@@ -80,7 +80,7 @@ notificationsRouter.post('/push/subscribe', requireAuth('owner'), async (req, re
   res.json({ ok: true });
 });
 notificationsRouter.post('/push/test', requireAuth('owner'), async (req, res) => {
-  const sent = await sendPush(req.user!.id, { id: `test-${Date.now()}`, title: 'YAGAMI: notification chalu hai', body: 'Staff jab bhi sell daalega, aise hi khabar aayegi.', link: '/panel' });
+  const sent = await sendPush(req.user!.id, { id: `test-${Date.now()}`, title: 'Yagami Autotech: notification chalu hai', body: 'Staff jab bhi sell daalega, aise hi khabar aayegi.', link: '/panel' });
   res.json({ sent });
 });
 
