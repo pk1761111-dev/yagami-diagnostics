@@ -74,7 +74,10 @@ export function buildApp() {
     next(ok ? undefined : new HttpError(403, 'Ye sirf Owner dekh sakta hai'));
   });
 
-  app.get('/api/health', async (_req, res) => res.json({ ok: true, demoMode: config.demoMode, time: new Date().toISOString() }));
+  // Which web build is being served; open apps compare it with their own and update themselves.
+  let web: string | null = null;
+  try { web = fs.readFileSync(path.join(path.resolve(config.webDist), 'index.html'), 'utf8').match(/\/assets\/index-[\w-]+\.js/)?.[0] ?? null; } catch { /* no web build (tests) */ }
+  app.get('/api/health', async (_req, res) => res.json({ ok: true, web, demoMode: config.demoMode, time: new Date().toISOString() }));
   app.use('/api/auth', authRouter);
   app.use('/api/users', usersRouter);
   app.use('/api/customers', customersRouter);

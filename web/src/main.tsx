@@ -11,12 +11,14 @@ import './styles.css';
 import { App } from './App';
 import { SessionProvider } from './session';
 import { ToastProvider } from './ui';
+import { AutoUpdate } from './update';
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <BrowserRouter>
       <SessionProvider>
         <ToastProvider>
+          <AutoUpdate />
           <App />
         </ToastProvider>
       </SessionProvider>

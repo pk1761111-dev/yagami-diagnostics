@@ -1,7 +1,8 @@
 import { useState } from 'react';
 import { NavLink, Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 import { useSession, type Role } from './session';
-import { Icon, Loading } from './ui';
+import { Icon, Loading, useToast } from './ui';
+import { newerVersion } from './update';
 import { Login, ChangePassword } from './pages/Login';
 import { Notifications } from './pages/Notifications';
 import { Team } from './pages/Team';
@@ -116,6 +117,11 @@ function MoreMenu({ owner, admin }: { owner: boolean; admin: boolean }) {
   const { logout, user } = useSession();
   const nav = useNavigate();
   const go = (p: string) => { setOpen(false); nav(p); };
+  const toast = useToast();
+  const update = async () => {
+    setOpen(false);
+    try { if (await newerVersion()) location.reload(); else toast('Aapki app sabse nayi hai'); } catch { toast('Internet dekhkar dobara dabaiye', 'err'); }
+  };
   return (
     <div style={{ position: 'relative' }} className="more-menu">
       <button className="icon-btn" onClick={() => setOpen(!open)} aria-label="Menu"><Icon name="more" size={20} /></button>
@@ -128,6 +134,7 @@ function MoreMenu({ owner, admin }: { owner: boolean; admin: boolean }) {
           {(owner || user!.role === 'staff3') && <a className="btn ghost block sm" style={{ justifyContent: 'flex-start', marginTop: 4 }} href="/api/inventory/export/sales.csv" onClick={() => setOpen(false)}><Icon name="download" size={18} /> Saari bikri (Excel)</a>}
           {owner && admin && <a className="btn ghost block sm" style={{ justifyContent: 'flex-start', marginTop: 4 }} href="/api/backup/export" onClick={() => setOpen(false)}><Icon name="download" size={18} /> Poora backup</a>}
           <button className="btn ghost block sm" style={{ justifyContent: 'flex-start', marginTop: 4 }} onClick={() => go('/password')}><Icon name="shield" size={18} /> Change password</button>
+          <button className="btn ghost block sm" style={{ justifyContent: 'flex-start', marginTop: 4 }} onClick={update}><Icon name="download" size={18} /> Update check karo</button>
           {(window as any).YG && <button className="btn ghost block sm" style={{ justifyContent: 'flex-start', marginTop: 4 }} onClick={() => confirm('Server link badalna hai?') && (window as any).YG.changeServer()}><Icon name="swap" size={18} /> Server link badlein</button>}
           <button className="btn ghost block sm" style={{ justifyContent: 'flex-start', marginTop: 4 }} onClick={logout}><Icon name="logout" size={18} /> Log out</button>
         </div>
