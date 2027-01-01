@@ -65,7 +65,7 @@ export function Team() {
       {secret && (
         <Modal title="Temporary password" onClose={() => setSecret(null)}>
           <p>Give these details to <b>{secret.name}</b> privately. This password is shown only once.</p>
-          <div className="card" style={{ fontFamily: 'monospace', fontSize: 18 }}>
+          <div className="card" style={{ fontFamily: 'monospace', fontSize: 'var(--fs-md)' }}>
             Username: <b>{secret.username}</b><br />Password: <b style={{ color: 'var(--yellow)' }}>{secret.pwd}</b>
           </div>
           <button className="btn primary block mt" onClick={() => setSecret(null)}>Done</button>

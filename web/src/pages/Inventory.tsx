@@ -70,10 +70,10 @@ export function Inventory() {
           )}
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', borderTop: '2px solid var(--yellow)', marginTop: 10, paddingTop: 10, gap: 12, flexWrap: 'wrap' }}>
             <div>
-              <div style={{ fontWeight: 800, fontSize: 16 }}>TOTAL</div>
+              <div style={{ fontWeight: 800, fontSize: 'var(--fs-md)' }}>TOTAL</div>
               <div className="muted small">{(sum.stock.units ?? []).length ? sum.stock.units.map((u: any) => `${qtyFmt(u.qty)} ${u.unit}`).join(' · ') : '0 pc'} · {sum.stock.items} items</div>
             </div>
-            <div style={{ fontSize: 28, fontWeight: 800, color: 'var(--yellow)' }}>{money(sum.stock.stock_value)}</div>
+            <div style={{ fontSize: 'var(--fs-lg)', fontWeight: 800, color: 'var(--yellow)' }}>{money(sum.stock.stock_value)}</div>
           </div>
           {manager && sum.stock.items === 0 && (
             <button className="btn primary block mt" onClick={() => setAddItem(true)}><Icon name="plus" size={20} /> Pehla item jodiye</button>
@@ -757,7 +757,7 @@ function CountSheet({ onClose, onDone }: { onClose: () => void; onDone: () => vo
           {products.map((p) => (
             <div key={p.id} className="row" style={{ minHeight: 0, padding: '8px 0' }}>
               <div className="grow">
-                <div className="title" style={{ fontSize: 15 }}>{p.name}</div>
+                <div className="title" style={{ fontSize: 'var(--fs-md)' }}>{p.name}</div>
                 <div className="meta">{p.sku}{p.location ? ` · ${p.location}` : ''}</div>
               </div>
               <input className="input" style={{ width: 110, minHeight: 44 }} inputMode="decimal" placeholder={p.unit} aria-label={`${p.name} count`}
@@ -822,7 +822,7 @@ function BulkAdd({ onClose, onDone }: { onClose: () => void; onDone: () => void 
         Excel / Google Sheet mein columns is kram mein rakhiye: <b>Naam · Stock · Rate</b> · Unit · Minimum · Model (aakhri 3 zaroori nahi). Rows select karke copy kariye aur neeche paste kariye. Phone par har line mein comma se likh bhi sakte hain.
       </p>
       <a className="btn sm ghost mb" href={template} download="YAGAMI-items-template.csv">⬇ Khaali Excel format download</a>
-      <textarea className="input" rows={7} value={text} onChange={(e) => setText(e.target.value)} placeholder={'Splendor Plus Harness, 25, 500\nPulsar 150 Harness, 10, 850, pc, 3\n1.5mm Red Wire, 500, 6.5, meter, 100'} style={{ fontFamily: 'monospace', fontSize: 14 }} />
+      <textarea className="input" rows={7} value={text} onChange={(e) => setText(e.target.value)} placeholder={'Splendor Plus Harness, 25, 500\nPulsar 150 Harness, 10, 850, pc, 3\n1.5mm Red Wire, 500, 6.5, meter, 100'} style={{ fontFamily: 'monospace', fontSize: 'var(--fs-sm)' }} />
       {rows.length > 0 && (
         <>
           <div className="muted small mt mb">{good.length} sahi{bad.length ? ` · ${bad.length} mein galti` : ''} · stock value {money(total)}</div>
@@ -886,7 +886,7 @@ function SalesTab({ tick, onChange }: { tick: number; onChange: () => void }) {
             )}
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', borderTop: '2px solid var(--yellow)', marginTop: 10, paddingTop: 10 }}>
               <div><b>TOTAL BIKRI</b><div className="muted small">{data.totals.orders} order · {data.totals.customers} grahak</div></div>
-              <div style={{ fontSize: 24, fontWeight: 800, color: 'var(--yellow)' }}>{money(data.totals.amount)}</div>
+              <div style={{ fontSize: 'var(--fs-lg)', fontWeight: 800, color: 'var(--yellow)' }}>{money(data.totals.amount)}</div>
             </div>
             <div className="muted small mt">✅ Aaya {money(data.totals.received)} · ⏳ Hold {money(data.totals.on_hold)}</div>
             <a className="btn sm mt" href={`/api/inventory/export/sales.csv?month=${month}`}><Icon name="download" size={16} /> Is mahine ki Excel</a>

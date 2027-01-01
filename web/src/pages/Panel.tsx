@@ -25,20 +25,29 @@ export function Panel() {
     <div className="page">
       <h1 className="mb">Mera panel</h1>
       <PushCard />
+      <section className="hero" aria-label="Profit">
+        <div className="muted">Profit mil gaya</div>
+        <div className="big" style={{ color: 'var(--green)' }}>{money(d.profit.amount)}</div>
+        <div className="muted small">Jinka paisa aa chuka hai</div>
+        <Link className="split" to="/inventory?tab=orders&status=hold">
+          <div><div>Profit pending</div><div className="muted small">UTR aate hi upar judega</div></div>
+          <div className="num-lg" style={{ color: 'var(--orange)' }}>{money(d.pending.amount)}</div>
+        </Link>
+      </section>
       <div className="grid stats mb">
-        <Stat label="Profit mil gaya" value={money(d.profit.amount)} sub="Ab tak, jinka paisa aa gaya" tone="green" />
-        <Stat label="Profit pending" value={money(d.pending.amount)} sub={`COD ka ${money(d.pending.cod)} · UTR aane par judega`} tone="orange" to="/inventory?tab=orders&status=hold" />
-        <Stat label="Mera paisa laga hua" value={money(num(d.invested.stock) + num(d.invested.out))} sub={`Stock mein ${money(d.invested.stock)} · bheje maal mein ${money(d.invested.out)}`} tone="blue" />
-        <Stat label="Ab tak kul sell" value={money(d.sell.total_amount)} sub={`${num(d.sell.total_qty)} pc · ${d.sell.total_orders} order`} tone="yellow" to="/inventory?tab=sales" />
+        <Stat label="Aaj ki sell" value={money(d.sell.today_amount)} sub={`${num(d.sell.today_qty)} pc · ${d.sell.today_orders} order`} to="/inventory?tab=sales" />
+        <Stat label="Is mahine ki sell" value={money(d.sell.month_amount)} sub={`${num(d.sell.month_qty)} pc · ${d.sell.month_orders} order`} to="/inventory?tab=sales" />
+        <Stat label="Mera paisa laga hua" value={money(num(d.invested.stock) + num(d.invested.out))} sub={`Stock ${money(d.invested.stock)} · bheja maal ${money(d.invested.out)}`} />
+        <Stat label="Bacha hua stock" value={`${num(d.stock.qty)} pc`} sub={`Ab tak ${num(d.sell.total_qty)} pc bika`} to="/inventory" />
       </div>
       {(d.profit.missing + d.pending.missing) > 0 && <div className="alert warn small">{d.profit.missing + d.pending.missing} order ka profit abhi nahi juda, kyunki item ka purchase rate nahi likha.</div>}
       {missing && <Products items={d.items} onDone={refresh} />}
       <Daily tick={tick} />
       {!missing && <Products items={d.items} onDone={refresh} />}
-      <div className="card mb" style={{ borderColor: 'var(--green)' }}>
-        <div className="muted" style={{ fontWeight: 700 }}>Account mein aaya paisa</div>
-        <div style={{ fontFamily: 'var(--display)', fontSize: 46, fontWeight: 700, lineHeight: 1.1, color: 'var(--green)' }}>{money(d.money.balance)}</div>
-        <div className="muted small">Aaj {money(d.money.today)} · is mahine {money(d.money.month)}</div>
+      <div className="card mb">
+        <h3>Account mein aaya paisa</h3>
+        <div className="num-lg" style={{ margin: '4px 0' }}>{money(d.money.balance)}</div>
+        <div className="muted small">Aaj {money(d.money.today)} · is mahine {money(d.money.month)} · kul sell {money(d.sell.total_amount)}</div>
         <table className="tbl mt"><tbody>
           <tr><td>Cash</td><td className="num">{money(d.money.cash)}</td></tr>
           <tr><td>Online (UTR)</td><td className="num">{money(d.money.online)}</td></tr>
@@ -46,12 +55,7 @@ export function Panel() {
         </tbody></table>
         <div className="muted small mt">Ye app mein likhi entries ka jod hai. Bank se UTR milaan zaroor karein.</div>
       </div>
-      <div className="grid stats mb">
-        <Stat label="Aaj ki sell" value={money(d.sell.today_amount)} sub={`${num(d.sell.today_qty)} pc · ${d.sell.today_orders} order`} tone="yellow" to="/inventory?tab=sales" />
-        <Stat label="Is mahine ki sell" value={money(d.sell.month_amount)} sub={`${num(d.sell.month_qty)} pc · ${d.sell.month_orders} order`} tone="yellow" to="/inventory?tab=sales" />
-        <Stat label="Bacha hua stock" value={`${num(d.stock.qty)} pc`} sub={`bechne par ${money(d.stock.value)}`} tone="blue" to="/inventory" />
-      </div>
-      <div className="card mb" style={{ borderColor: 'var(--orange)' }}>
+      <div className="card mb">
         <div className="card-head"><h3>Abhi paisa nahi aaya</h3></div>
         <table className="tbl"><tbody>
           <tr><td>COD raste mein<div className="muted small">{d.hold.way_n} parcel</div></td><td className="num">{money(d.hold.way)}</td></tr>
@@ -85,7 +89,7 @@ function Daily({ tick }: { tick: number }) {
       </div>
       {error && <ErrorBox msg={error} />}
       {loading && !data ? <Loading /> : data && (data.days.length === 0 ? <Empty>Is mahine abhi koi sell nahi.</Empty> : (
-        <table className="tbl" style={{ fontSize: 14 }}>
+        <table className="tbl" style={{ fontSize: 'var(--fs-sm)' }}>
           <thead><tr><th>Din</th><th className="num">Sell</th><th className="num">Profit</th><th className="num">Pending</th></tr></thead>
           <tbody>
             {data.days.map((x: any) => (
@@ -131,19 +135,19 @@ function Product({ x, onDone }: { x: any; onDone: () => void }) {
   const cell = (label: string, val: string, color?: string) => <div><div className="muted small">{label}</div><div style={{ fontWeight: 700, color }}>{val}</div></div>;
   const ask = '—';
   return (
-    <div data-dirty={dirty} style={{ borderTop: '1px solid var(--line)', padding: '14px 0' }}>
+    <div data-dirty={dirty} style={{ borderTop: '1px solid var(--line)', padding: '16px 0' }}>
       <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-        <Link to={`/inventory?item=${x.id}`} style={{ flex: 1, fontWeight: 700, fontSize: 18, minWidth: 0 }}>{x.name}</Link>
+        <Link to={`/inventory?item=${x.id}`} style={{ flex: 1, fontWeight: 700, fontSize: 'var(--fs-md)', minWidth: 0 }}>{x.name}</Link>
         <label htmlFor={`cost-${x.id}`} className="small" style={{ color: none ? 'var(--orange)' : 'var(--muted)', fontWeight: 600 }}>Purchase ₹</label>
         <input id={`cost-${x.id}`} className="input" inputMode="decimal" value={v} onChange={(e) => setV(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && dirty && !busy) save(); }}
           style={{ width: 92, minHeight: 44, padding: '8px 10px', borderColor: none ? 'var(--orange)' : undefined }} />
         {dirty && <button className="btn sm primary" disabled={busy} onClick={save}>Save</button>}
       </div>
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0,1fr))', gap: '10px 8px', marginTop: 10 }}>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0,1fr))', gap: '16px 8px', marginTop: 16 }}>
         {cell('Bacha', `${num(x.stock_qty)} ${x.unit}`, num(x.stock_qty) ? undefined : 'var(--red)')}
         {cell('Bika', `${num(x.sold)} ${x.unit}`)}
-        {cell('Paisa laga', none ? ask : money(x.invested), 'var(--blue)')}
-        {cell('Sell', money(x.amount), 'var(--yellow)')}
+        {cell('Paisa laga', none ? ask : money(x.invested))}
+        {cell('Sell', money(x.amount))}
         {cell('Profit', none ? ask : money(x.profit), num(x.profit) < 0 ? 'var(--red)' : 'var(--green)')}
         {cell('Pending', none ? ask : money(x.pending), 'var(--orange)')}
       </div>
@@ -185,6 +189,8 @@ function PushCard() {
   return can ? (
     <button className="btn primary block mb" disabled={busy} onClick={start}>{busy ? 'Chalu ho raha hai…' : 'Phone par notification chalu karo'}</button>
   ) : (
-    <div className="alert warn small">App band hone par bhi notification chahiye to phone ke Chrome mein yagami-crm.onrender.com kholiye aur "Add to Home screen" kijiye.</div>
+    <div className="alert warn small">{/iPhone|iPad/.test(navigator.userAgent)
+      ? 'iPhone par notification ke liye: Safari mein ye page kholiye, neeche Share dabaiye, "Add to Home Screen" kijiye, phir Home Screen wale icon se app kholiye.'
+      : 'Notification ke liye ye page phone ke Chrome mein kholiye aur "Add to Home screen" kijiye.'}</div>
   );
 }

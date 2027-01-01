@@ -90,10 +90,11 @@ function Sell({ items, today, days, onDone }: { items: any[]; today: any[]; days
   const t = days.find((d) => d.day === todayIST());
   return (
     <>
-      <div className="card mb" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12 }}>
-        <div><div style={{ fontWeight: 700 }}>Aaj meri sell</div><div className="muted small">{num(t?.qty)} pc · {t?.orders ?? 0} order</div></div>
-        <div style={{ fontFamily: 'var(--display)', fontSize: 34, fontWeight: 700, color: 'var(--yellow)' }}>{money(t?.amount)}</div>
-      </div>
+      <section className="hero sell" aria-label="Aaj meri sell">
+        <div className="muted">Aaj meri sell</div>
+        <div className="big" style={{ color: 'var(--yellow)' }}>{money(t?.amount)}</div>
+        <div className="muted small">{num(t?.qty)} pc · {t?.orders ?? 0} order</div>
+      </section>
       <h1 className="mb">Sell daalo</h1>
       <form className="card mb" onSubmit={next}>
         <Field label="Kya becha" required>
@@ -181,7 +182,7 @@ function Stock({ items, onDone }: { items: any[]; onDone: () => void }) {
         {items.length === 0 ? <Empty>Abhi koi item nahi. "Naya item" dabaiye.</Empty> : items.map((x) => (
           <div className="row" key={x.id}>
             <div className="grow"><div className="title">{x.name}</div>
-              <div style={{ display: 'flex', gap: 18, marginTop: 4 }}>
+              <div style={{ display: 'flex', gap: 24, marginTop: 8 }}>
                 <Count label="Aaya" v={x.added} />
                 <Count label="Bika" v={x.sold} color="var(--yellow)" />
                 <Count label="Bacha" v={x.stock_qty} color={num(x.stock_qty) > 0 ? 'var(--green)' : 'var(--red)'} />
@@ -206,7 +207,7 @@ function Stock({ items, onDone }: { items: any[]; onDone: () => void }) {
 }
 
 const Count = ({ label, v, color }: { label: string; v: any; color?: string }) => (
-  <div><div className="muted small">{label}</div><div style={{ fontFamily: 'var(--display)', fontWeight: 700, fontSize: 24, lineHeight: 1.1, color }}>{num(v)}</div></div>
+  <div><div className="muted small">{label}</div><div style={{ fontFamily: 'var(--display)', fontWeight: 700, fontSize: 'var(--fs-lg)', lineHeight: 1.1, color }}>{num(v)}</div></div>
 );
 
 // ---------------------------------------------------------------- COD
@@ -281,7 +282,7 @@ function Cod({ list, onDone }: { list: any[]; onDone: () => void }) {
               </>
             ) : (
               <Field label="AWB ke aakhri 4 number" required hint={<span className="hint">AWB {act.s.awb_hint}</span>}>
-                <input className="input" value={v} onChange={(e) => setV(e.target.value)} required minLength={4} maxLength={4} autoFocus autoComplete="off" style={{ fontSize: 26, letterSpacing: 8, textAlign: 'center' }} />
+                <input className="input" value={v} onChange={(e) => setV(e.target.value)} required minLength={4} maxLength={4} autoFocus autoComplete="off" style={{ fontSize: 'var(--fs-lg)', letterSpacing: 8, textAlign: 'center' }} />
               </Field>
             )}
             <button className="btn primary block" disabled={busy}>{busy ? 'Save ho raha hai…' : act.kind === 'utr' ? 'Save karo' : act.kind === 'rto' ? 'RTO karo, maal stock mein jodo' : 'Delivered karo'}</button>
