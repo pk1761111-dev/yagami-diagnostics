@@ -16,6 +16,17 @@ import { filesRouter } from './routes/files.js';
 import { inventoryRouter } from './routes/inventory.js';
 import { auditRouter, backupRouter, cronRouter, dashboardRouter, notificationsRouter, queueRouter, reportsRouter, whatsappRouter } from './routes/misc.js';
 
+const SELLER_ALLOWED: [string, RegExp][] = [
+  ['GET', /^\/health$/],
+  ['GET', /^\/auth\/me$/],
+  ['POST', /^\/auth\/(login|logout|change-password)$/],
+  ['GET', /^\/inventory\/staff\/home$/],
+  ['POST', /^\/inventory\/staff\/items$/],
+  ['POST', /^\/inventory\/products\/[0-9a-f-]{36}\/stock-in$/],
+  ['POST', /^\/inventory\/sales$/],
+  ['POST', /^\/inventory\/sales\/[0-9a-f-]{36}\/(status|credit)$/],
+];
+
 export function buildApp() {
   const app = express();
   app.set('trust proxy', 1);
@@ -54,6 +65,13 @@ export function buildApp() {
     if (req.user?.realRole !== 'stock') return next();
     const adminOnly = req.path.startsWith('/audit') || req.path.startsWith('/backup') || (req.path.startsWith('/users') && req.method !== 'GET');
     next(adminOnly ? new HttpError(403, 'Team aur Audit log sirf Owner ke liye hain') : undefined);
+  });
+
+  // Staff login ('seller'): only what the Sell / Stock / COD screens need. Everything else is closed by default.
+  app.use('/api', (req, _res, next) => {
+    if (req.user?.realRole !== 'seller') return next();
+    const ok = SELLER_ALLOWED.some(([m, re]) => m === req.method && re.test(req.path));
+    next(ok ? undefined : new HttpError(403, 'Ye sirf Owner dekh sakta hai'));
   });
 
   app.get('/api/health', async (_req, res) => res.json({ ok: true, demoMode: config.demoMode, time: new Date().toISOString() }));

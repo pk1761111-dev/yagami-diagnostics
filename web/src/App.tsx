@@ -6,17 +6,20 @@ import { Login, ChangePassword } from './pages/Login';
 import { Notifications } from './pages/Notifications';
 import { Team } from './pages/Team';
 import { Audit } from './pages/Audit';
+import { Panel } from './pages/Panel';
+import { StaffShell } from './pages/Staff';
 import { Inventory } from './pages/Inventory';
 
 // The app is now Stock & Payment only. The CRM screens (customers, leads, follow-ups) are
 // switched off here; their code and data stay in the project and can be switched back on.
-type NavItem = { to: string; tab: string; label: string; icon: string; adminOnly?: boolean };
+type NavItem = { to: string; tab: string; label: string; icon: string; adminOnly?: boolean; ownerOnly?: boolean };
 const NAV: NavItem[] = [
+  { to: '/panel', tab: '', label: 'Panel', icon: 'home', ownerOnly: true },
   { to: '/inventory', tab: 'stock', label: 'Stock', icon: 'box' },
   { to: '/inventory?tab=orders&status=hold', tab: 'orders', label: 'Payment', icon: 'rupee' },
   { to: '/inventory?tab=sales', tab: 'sales', label: 'Bikri', icon: 'chart' },
-  { to: '/inventory?tab=parties', tab: 'parties', label: 'Grahak', icon: 'users' },
   { to: '/notifications', tab: '', label: 'Alerts', icon: 'bell' },
+  { to: '/inventory?tab=parties', tab: 'parties', label: 'Grahak', icon: 'users' },
   { to: '/inventory?tab=check', tab: 'check', label: 'Ginti', icon: 'flag' },
   { to: '/team', tab: '', label: 'Team', icon: 'team', adminOnly: true },
   { to: '/audit', tab: '', label: 'Audit log', icon: 'shield', adminOnly: true },
@@ -27,6 +30,7 @@ export function App() {
   if (!ready) return <Loading />;
   if (!user) return <Login />;
   if (user.must_change_password) return <ChangePassword forced />;
+  if (user.realRole === 'seller') return <StaffShell />;
   return (
     <>
       {demoMode && <div className="demo-banner"><div>DEMO MODE – sample data only, not real customers or payments</div></div>}
@@ -41,8 +45,8 @@ function Shell() {
   // Manager works as Owner, but Team and Audit log stay with the real Owner.
   const admin = user!.realRole !== 'stock';
   const owner = user!.role === 'owner';
-  const items = NAV.filter((n) => !n.adminOnly || (owner && admin));
-  const mobileItems = NAV.slice(0, 5);
+  const items = NAV.filter((n) => (!n.adminOnly || (owner && admin)) && (!n.ownerOnly || owner));
+  const mobileItems = items.slice(0, 5);
   const loc = useLocation();
   const curTab = loc.pathname === '/inventory' ? (new URLSearchParams(loc.search).get('tab') || 'stock') : '';
   const isOn = (n: NavItem) => (n.tab ? curTab === n.tab : loc.pathname === n.to);
@@ -85,12 +89,13 @@ function Shell() {
           <MoreMenu owner={owner} admin={admin} />
         </header>
         <Routes>
+          {owner && <Route path="/panel" element={<Panel />} />}
           <Route path="/inventory" element={<Inventory />} />
           <Route path="/notifications" element={<Notifications />} />
           <Route path="/password" element={<ChangePassword />} />
           {owner && admin && <Route path="/team" element={<Team />} />}
           {owner && admin && <Route path="/audit" element={<Audit />} />}
-          <Route path="*" element={<Navigate to="/inventory" replace />} />
+          <Route path="*" element={<Navigate to={owner ? '/panel' : '/inventory'} replace />} />
         </Routes>
       </div>
       <nav className="bottomnav">

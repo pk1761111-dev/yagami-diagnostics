@@ -31,6 +31,8 @@ const text = (max: number) => z.string().trim().max(max).optional().nullable().t
 
 // Owner (incl. Manager, who works as owner) and Staff 3 run inventory.
 const MANAGERS = ['owner', 'staff3', 'stock'] as const;
+/** Staff who only sell and add stock. */
+const isSeller = (u: AuthUser) => u.realRole === 'seller';
 const isManager = (u: AuthUser) => (MANAGERS as readonly string[]).includes(u.role);
 
 async function stockAlertTargets(c: pg.PoolClient) {
@@ -233,6 +235,7 @@ inventoryRouter.post('/products/:id/stock-in', requireAuth(), async (req, res) =
   const b = z.object({ qty, rate: money.optional().nullable(), sale_rate: money.optional().nullable(), supplier: text(120), bill_no: text(60), note: text(300) }).parse(req.body);
   const product = await tx(async (c) => {
     // The simple Stock In screen also carries "kitne ka" (the item's rate). Only the Owner may change it.
+    if (isSeller(u) && (b.rate != null || b.sale_rate != null)) throw forbidden('Rate sirf Owner badal sakta hai');
     if (b.sale_rate != null) {
       const cur = (await c.query(`SELECT * FROM products WHERE id=$1 FOR UPDATE`, [req.params.id])).rows[0];
       if (!cur) throw notFound('Item not found');
@@ -246,7 +249,7 @@ inventoryRouter.post('/products/:id/stock-in', requireAuth(), async (req, res) =
     await audit(c, { actor: u.id, action: 'stock.in', entity: 'product', id: p.id, after: { qty: b.qty, rate: b.rate, supplier: b.supplier, bill_no: b.bill_no, balance: p.stock_qty }, ip: req.ip });
     return p;
   });
-  res.json({ product });
+  res.json({ product: isSeller(u) ? { id: product.id, name: product.name, unit: product.unit, stock_qty: product.stock_qty } : product });
 });
 
 /** Stock count correction (damage, counting mistake). Owner only, reason required. */
@@ -316,6 +319,14 @@ inventoryRouter.post('/sales', requireAuth(), async (req, res) => {
   if (b.paid_method && b.pay_mode === 'cod') throw bad('COD ka paisa delivery ke baad UTR se aata hai');
   if (b.pay_mode === 'cod' && (!b.awb || b.awb.length < 4)) throw bad('COD ke liye AWB number daaliye');
   if (b.paid_method === 'online' && (!b.paid_utr || b.paid_utr.length < 4)) throw bad('Online payment ka UTR ID daaliye');
+  if (isSeller(u)) {
+    if (b.pay_mode !== 'cod' && !b.paid_method) throw bad('Payment chuniye: COD, Cash ya Online');
+    if (b.items.some((i) => i.unit_price == null || toPaise(i.unit_price) <= 0)) throw bad('Kitne mein becha, wo daaliye');
+  }
+  if (b.pay_mode === 'cod') {
+    const dup = await one(`SELECT sale_no FROM sales WHERE lower(awb)=lower($1) AND status NOT IN ('rto','cancelled')`, [b.awb]);
+    if (dup) throw conflict(`Ye AWB pehle hi ${dup.sale_no} mein laga hai`);
+  }
   const ids = b.items.map((i) => i.product_id);
   if (new Set(ids).size !== ids.length) throw bad('Ek item ek order mein ek hi baar daaliye (quantity badha dijiye)');
   const sale = await tx(async (c) => {
@@ -332,9 +343,9 @@ inventoryRouter.post('/sales', requireAuth(), async (req, res) => {
       if (!p) throw notFound('Item not found');
       const price = it.unit_price ?? p.sale_rate; // price for THIS sale only
       await c.query(
-        `INSERT INTO sale_items(sale_id, product_id, qty, unit_price, list_price, line_total)
-         VALUES ($1,$2,$3,$4,$5, round($3::numeric * $4::numeric, 2))`,
-        [s.id, p.id, it.qty, price, p.sale_rate],
+        `INSERT INTO sale_items(sale_id, product_id, qty, unit_price, list_price, line_total, cost_price)
+         VALUES ($1,$2,$3,$4,$5, round($3::numeric * $4::numeric, 2), $6)`,
+        [s.id, p.id, it.qty, price, p.sale_rate, p.cost_rate],
       );
       await moveStock(c, u, p.id, `-${it.qty}`, 'sale', { rate: price, saleId: s.id, note: `${s.sale_no} · ${b.party_name}` });
     }
@@ -374,11 +385,18 @@ const NEXT: Record<string, string[]> = {
 /** Shipped / Delivered / RTO / Cancel. RTO and cancel put the goods back in stock. */
 inventoryRouter.post('/sales/:id/status', requireAuth(), async (req, res) => {
   const u = req.user!;
-  const b = z.object({ status: z.enum(['shipped', 'delivered', 'rto', 'cancelled']), courier: text(60), awb: text(60), note: text(300) }).parse(req.body);
+  const b = z.object({ status: z.enum(['shipped', 'delivered', 'rto', 'cancelled']), courier: text(60), awb: text(60), note: text(300), awb_last4: text(10) }).parse(req.body);
   if (b.status === 'cancelled' && !isManager(u)) throw forbidden('Order cancel sirf Owner / Manager / Staff 3 kar sakte hain');
   const out = await tx(async (c) => {
     const before = (await c.query(`SELECT * FROM sales WHERE id=$1 FOR UPDATE`, [req.params.id])).rows[0];
     if (!before) throw notFound('Order not found');
+    if (isSeller(u)) {
+      if (before.pay_mode !== 'cod' || !['delivered', 'rto'].includes(b.status)) throw forbidden('Staff sirf COD ko Delivered ya RTO kar sakta hai');
+      if (b.awb || b.courier) throw forbidden('AWB sirf Owner badal sakta hai');
+      if (b.status === 'rto' && before.credited_at) throw forbidden('Paisa aa chuka hai, RTO sirf Owner kar sakta hai');
+      const last4 = String(before.awb ?? '').trim().slice(-4).toLowerCase();
+      if (last4.length < 4 || b.awb_last4?.toLowerCase() !== last4) throw bad('AWB ke aakhri 4 number match nahi hue');
+    }
     if (!NEXT[before.status]?.includes(b.status)) throw conflict(`"${before.status}" se "${b.status}" nahi ho sakta`);
     // Prepaid: money first, goods after. No shipping or delivery until the payment is recorded.
     if (before.pay_mode === 'prepaid' && !before.credited_at && (b.status === 'shipped' || b.status === 'delivered')) {
@@ -406,10 +424,10 @@ inventoryRouter.post('/sales/:id/status', requireAuth(), async (req, res) => {
  * Payment received – the only step that lifts the hold.
  * Online money needs a UTR. Cash needs none. COD always arrives online (courier remittance).
  */
-inventoryRouter.post('/sales/:id/credit', requireAuth(...MANAGERS), async (req, res) => {
+inventoryRouter.post('/sales/:id/credit', requireAuth(...MANAGERS, 'seller'), async (req, res) => {
   const u = req.user!;
   const b = z
-    .object({ amount: money, method: z.enum(['online', 'cash']).default('online'), utr: text(60), credit_date: dateStr, note: text(300) })
+    .object({ amount: money, method: z.enum(['online', 'cash']).default('online'), utr: text(60), credit_date: dateStr, note: text(300), same_utr_ok: z.boolean().optional() })
     .parse(req.body);
   if (toPaise(b.amount) <= 0) throw bad('Amount must be more than zero');
   if (b.method === 'online' && (!b.utr || b.utr.length < 4)) throw bad('Online payment ka UTR / transaction no. zaroori hai');
@@ -417,6 +435,7 @@ inventoryRouter.post('/sales/:id/credit', requireAuth(...MANAGERS), async (req, 
   const out = await tx(async (c) => {
     const before = (await c.query(`SELECT * FROM sales WHERE id=$1 FOR UPDATE`, [req.params.id])).rows[0];
     if (!before) throw notFound('Order not found');
+    if (isSeller(u) && toPaise(b.amount) > toPaise(before.total)) throw bad(`Order ₹${before.total} ka hai, usse zyada nahi daal sakte`);
     if (before.credited_at) throw conflict('Is order ka paisa pehle hi daala ja chuka hai');
     if (!['packed', 'shipped', 'delivered'].includes(before.status)) throw conflict(`Order "${before.status}" hai – payment nahi daal sakte`);
     if (before.pay_mode === 'cod') {
@@ -424,8 +443,10 @@ inventoryRouter.post('/sales/:id/credit', requireAuth(...MANAGERS), async (req, 
       if (b.method !== 'online') throw conflict('COD ka paisa courier se online aata hai – UTR daaliye');
     }
     if (utr) {
-      const dup = (await c.query(`SELECT sale_no FROM sales WHERE lower(credit_utr)=lower($1)`, [utr])).rows[0];
-      if (dup) throw conflict(`Ye UTR pehle hi ${dup.sale_no} mein laga hai`);
+      const dup = (await c.query(`SELECT sale_no, pay_mode FROM sales WHERE lower(credit_utr)=lower($1) ORDER BY (pay_mode='cod') LIMIT 1`, [utr])).rows[0];
+      // One courier transfer can pay several COD parcels; the person must confirm it each time.
+      const shared = dup && before.pay_mode === 'cod' && dup.pay_mode === 'cod';
+      if (dup && !(shared && b.same_utr_ok)) throw conflict(`Ye UTR pehle hi ${dup.sale_no} mein laga hai`, { same_utr: !!shared });
     }
     const after = (await c.query(
       `UPDATE sales SET credited_at=now(), credit_amount=$1, credit_method=$2, credit_utr=$3, credit_date=$4, credited_by=$5,
@@ -447,6 +468,67 @@ inventoryRouter.post('/sales/:id/credit', requireAuth(...MANAGERS), async (req, 
     return after;
   });
   res.json({ sale: await one(`${SALE_SELECT} WHERE s.id=$1`, [out.id]) });
+});
+
+// ---------------------------------------------------------------- staff screen & owner panel
+/** Staff screen: pieces in stock, COD parcels still open, and the person's own sells today. No totals. */
+inventoryRouter.get('/staff/home', requireAuth('owner', 'seller'), async (req, res) => {
+  const items = (await q(`SELECT id, name, unit, stock_qty, sale_rate FROM products WHERE active ORDER BY lower(name)`)).rows;
+  const cols = `s.id, s.sale_no, s.party_name, s.party_mobile, s.city, s.pay_mode, s.status, s.total, s.created_at, s.delivered_at, s.credited_at, s.awb,
+    (SELECT string_agg(p.name || ' ×' || trim_scale(si.qty)::text, ', ' ORDER BY si.id) FROM sale_items si JOIN products p ON p.id=si.product_id WHERE si.sale_id=s.id) AS items`;
+  // The full AWB is not sent: the last 4 digits must be read from the parcel or courier app.
+  const cod = (await q(`SELECT ${cols} FROM sales s WHERE s.pay_mode='cod' AND sale_held(s.status, s.credited_at) ORDER BY (s.status='delivered') DESC, s.created_at LIMIT 500`)).rows
+    .map(({ awb, ...x }: any) => ({ ...x, awb_hint: awb ? `${String(awb).slice(0, -4)}••••` : null }));
+  const today = (await q(`SELECT ${cols} FROM sales s WHERE s.created_by=$1 AND ist_date(s.created_at)=ist_today() ORDER BY s.created_at DESC`, [req.user!.id])).rows;
+  res.json({ items, cod, today });
+});
+
+/** Staff can add a new item with its pieces. The rate stays 0 until the Owner sets it. */
+inventoryRouter.post('/staff/items', requireAuth('owner', 'seller'), async (req, res) => {
+  const u = req.user!;
+  const b = z.object({ name: z.string().trim().min(2).max(120), qty }).parse(req.body);
+  const p = await tx(async (c) => {
+    if ((await c.query(`SELECT 1 FROM products WHERE active AND lower(name)=lower($1)`, [b.name])).rowCount) throw conflict(`${b.name} pehle se hai, usme "Maal aaya" dabaiye`);
+    const row = (await c.query(`INSERT INTO products(name, created_by) VALUES ($1,$2) RETURNING *`, [b.name, u.id])).rows[0];
+    const after = await moveStock(c, u, row.id, b.qty, 'stock_in', { note: 'Staff ne naya item joda' });
+    await audit(c, { actor: u.id, action: 'product.create', entity: 'product', id: row.id, after, ip: req.ip });
+    return after;
+  });
+  res.status(201).json({ product: { id: p.id, name: p.name, unit: p.unit, stock_qty: p.stock_qty } });
+});
+
+/**
+ * Owner panel. Money counts as received only when credited_at is set (cash, or an online / COD UTR),
+ * so COD stays out of both the balance and the profit until it is delivered and its UTR is in.
+ */
+inventoryRouter.get('/panel', requireAuth('owner'), async (_req, res) => {
+  const A = `s.status NOT IN ('rto','cancelled')`;
+  const span = (d: string, w: string) => `count(*) FILTER (WHERE ${w})::int AS ${d}_orders, COALESCE(SUM(s.total) FILTER (WHERE ${w}),0)::numeric(14,2) AS ${d}_amount, COALESCE(SUM(x.qty) FILTER (WHERE ${w}),0)::numeric(14,3) AS ${d}_qty`;
+  const day = `ist_date(s.created_at)=ist_today()`;
+  const mon = `ist_date(s.created_at) >= date_trunc('month', ist_today())`;
+  const sell = await one(`SELECT ${span('today', day)}, ${span('month', mon)}, ${span('total', 'true')}
+    FROM sales s JOIN LATERAL (SELECT SUM(qty) AS qty FROM sale_items WHERE sale_id=s.id) x ON true WHERE ${A}`);
+  const sum = (w: string) => `COALESCE(SUM(s.credit_amount) FILTER (WHERE ${w}),0)::numeric(14,2)`;
+  const money = await one(`SELECT ${sum('true')} AS balance,
+      ${sum(`ist_date(s.credited_at)=ist_today()`)} AS today, ${sum(`ist_date(s.credited_at) >= date_trunc('month', ist_today())`)} AS month,
+      ${sum(`s.pay_mode='cod'`)} AS cod, ${sum(`s.pay_mode<>'cod' AND s.credit_method='cash'`)} AS cash, ${sum(`s.pay_mode<>'cod' AND s.credit_method='online'`)} AS online
+    FROM sales s WHERE ${A} AND s.credited_at IS NOT NULL`);
+  const held = (w: string) => `count(*) FILTER (WHERE ${w})::int`;
+  const heldSum = (w: string) => `COALESCE(SUM(s.total) FILTER (WHERE ${w}),0)::numeric(14,2)`;
+  const way = `s.pay_mode='cod' AND s.status<>'delivered'`, due = `s.pay_mode='cod' AND s.status='delivered'`, oth = `s.pay_mode<>'cod'`;
+  const hold = await one(`SELECT ${held(way)} AS way_n, ${heldSum(way)} AS way, ${held(due)} AS due_n, ${heldSum(due)} AS due, ${held(oth)} AS other_n, ${heldSum(oth)} AS other
+    FROM sales s WHERE sale_held(s.status, s.credited_at)`);
+  const profit = await one(`SELECT COALESCE(SUM(s.credit_amount - x.cost) FILTER (WHERE x.missing=0),0)::numeric(14,2) AS amount,
+      COALESCE(SUM(s.credit_amount - x.cost) FILTER (WHERE x.missing=0 AND ist_date(s.credited_at) >= date_trunc('month', ist_today())),0)::numeric(14,2) AS month,
+      count(*) FILTER (WHERE x.missing=0)::int AS counted, count(*) FILTER (WHERE x.missing>0)::int AS missing
+    FROM sales s JOIN LATERAL (SELECT SUM(si.qty * COALESCE(si.cost_price, p.cost_rate)) AS cost, count(*) FILTER (WHERE COALESCE(si.cost_price, p.cost_rate) IS NULL) AS missing
+      FROM sale_items si JOIN products p ON p.id=si.product_id WHERE si.sale_id=s.id) x ON true
+    WHERE ${A} AND s.credited_at IS NOT NULL`);
+  const items = (await q(`SELECT p.id, p.name, p.unit, p.stock_qty, p.sale_rate, p.cost_rate, (p.stock_qty*p.sale_rate)::numeric(14,2) AS value,
+      COALESCE((SELECT SUM(si.qty) FROM sale_items si JOIN sales s ON s.id=si.sale_id WHERE si.product_id=p.id AND ${A}),0)::numeric(14,3) AS sold
+    FROM products p WHERE p.active ORDER BY lower(p.name)`)).rows;
+  const stock = await one(`SELECT COALESCE(SUM(stock_qty),0)::numeric(14,3) AS qty, COALESCE(SUM(stock_qty*sale_rate),0)::numeric(14,2) AS value FROM products WHERE active`);
+  res.json({ sell, money, hold, profit, items, stock });
 });
 
 // ---------------------------------------------------------------- sales register & customers

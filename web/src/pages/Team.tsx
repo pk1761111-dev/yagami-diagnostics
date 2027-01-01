@@ -3,7 +3,7 @@ import { api, dateOnly } from '../api';
 import { useSession } from '../session';
 import { Empty, ErrorBox, Field, Loading, Modal, useLoad, useToast } from '../ui';
 
-const ROLES: Record<string, string> = { owner: 'Owner / Admin', staff1: 'Staff 1 – Phone calls', staff2: 'Staff 2 – WhatsApp', staff3: 'Staff 3 – Dealers & payments', stock: 'Manager – full access (changes Owner ko notify)' };
+const ROLES: Record<string, string> = { owner: 'Owner / Admin', staff1: 'Staff 1 – Phone calls', staff2: 'Staff 2 – WhatsApp', staff3: 'Staff 3 – Dealers & payments', stock: 'Manager – full access (changes Owner ko notify)', seller: 'Staff – sirf Sell aur Stock' };
 
 export function Team() {
   const { user } = useSession();
@@ -76,7 +76,7 @@ export function Team() {
 }
 
 function UserModal({ u, onClose, onDone }: any) {
-  const [f, setF] = useState({ name: u?.name ?? '', username: u?.username ?? '', mobile: u?.mobile ?? '', role: u?.role ?? 'staff1', whatsapp_alerts: u?.whatsapp_alerts ?? false });
+  const [f, setF] = useState({ name: u?.name ?? '', username: u?.username ?? '', mobile: u?.mobile ?? '', role: u?.role ?? 'seller', whatsapp_alerts: u?.whatsapp_alerts ?? false });
   const [err, setErr] = useState<string | null>(null);
   const set = (k: string, v: any) => setF((x) => ({ ...x, [k]: v }));
   const submit = async (e: FormEvent) => {

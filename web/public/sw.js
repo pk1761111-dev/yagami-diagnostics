@@ -1,5 +1,5 @@
 // App-shell service worker. API calls are NEVER cached (always live data).
-const CACHE = 'yagami-shell-v1';
+const CACHE = 'yagami-shell-v2';
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(['/', '/manifest.webmanifest', '/icons/icon-192.png'])));
   self.skipWaiting();
@@ -21,4 +21,20 @@ self.addEventListener('fetch', (e) => {
       return res;
     })),
   );
+});
+
+// Alerts that arrive while the app is closed.
+self.addEventListener('push', (e) => {
+  let n = {};
+  try { n = e.data.json(); } catch { /* show a plain alert */ }
+  e.waitUntil(self.registration.showNotification(n.title || 'YAGAMI', { body: n.body || '', icon: '/icons/icon-192.png', badge: '/icons/icon-192.png', tag: 'yg-' + (n.id || Date.now()), data: { link: n.link || '/' } }));
+});
+self.addEventListener('notificationclick', (e) => {
+  e.notification.close();
+  const url = new URL(e.notification.data?.link || '/', location.origin);
+  if (url.origin !== location.origin) return;
+  e.waitUntil(self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(async (ws) => {
+    if (ws[0]) { await ws[0].focus(); return ws[0].navigate(url.href); }
+    return self.clients.openWindow(url.href);
+  }));
 });

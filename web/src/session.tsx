@@ -1,7 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import { api, setUnauthorizedHandler } from './api';
 
-export type Role = 'owner' | 'staff1' | 'staff2' | 'staff3' | 'stock';
+export type Role = 'owner' | 'staff1' | 'staff2' | 'staff3' | 'stock' | 'seller';
 export interface User { id: string; name: string; username: string; role: Role; realRole?: Role; roleLabel: string; must_change_password: boolean; mobile?: string }
 
 interface Session {
@@ -78,7 +78,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
 
   // Real-time alerts via Server-Sent Events, with polling as a fallback.
   useEffect(() => {
-    if (!user || user.must_change_password) return;
+    if (!user || user.must_change_password || user.realRole === 'seller') return;
     refreshUnread();
     const es = new EventSource('/api/notifications/stream');
     es.addEventListener('notification', (ev) => {
@@ -86,7 +86,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       setUnread((x) => x + 1);
       if (soundRef.current) beep(n.priority === 'high');
       if (document.hidden && 'Notification' in window && Notification.permission === 'granted') {
-        try { new Notification(n.title, { body: n.body ?? '', icon: '/icons/icon-192.png', tag: String(n.id) }); } catch { /* ignore */ }
+        try { new Notification(n.title, { body: n.body ?? '', icon: '/icons/icon-192.png', tag: `yg-${n.id}` }); } catch { /* ignore */ }
       }
       window.dispatchEvent(new CustomEvent('yg:notification', { detail: n }));
     });
@@ -98,7 +98,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     const r = await api.post('/auth/login', { username, password });
     setUser(asWorkingUser(r.user));
     await refresh();
-    if ('Notification' in window && Notification.permission === 'default') Notification.requestPermission().catch(() => {});
+    if (r.user.role !== 'seller' && 'Notification' in window && Notification.permission === 'default') Notification.requestPermission().catch(() => {});
   };
   const logout = async () => {
     await api.post('/auth/logout').catch(() => {});

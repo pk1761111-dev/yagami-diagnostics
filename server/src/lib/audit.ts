@@ -60,7 +60,8 @@ async function tellOwner(d: Db, a: { actor: string | null; action: string; entit
       body = `Ab ${n(p.stock_qty)} ${p.unit} · ${a.reason ?? ''}`;
       high = true;
     } else if (a.action === 'product.create') {
-      title = `Naya item: ${x.name} @ ${rs(x.sale_rate)}`;
+      title = `Naya item: ${x.name}${Number(x.sale_rate) ? ` @ ${rs(x.sale_rate)}` : ''}`;
+      if (!Number(x.sale_rate)) { body = `${n(p.stock_qty)} ${p.unit} · rate aap daaliye`; high = true; }
     } else {
       const parts: string[] = [];
       if (b.sale_rate !== x.sale_rate) parts.push(`rate ${rs(b.sale_rate)} → ${rs(x.sale_rate)}`);
@@ -82,8 +83,9 @@ async function tellOwner(d: Db, a: { actor: string | null; action: string; entit
     };
     title = `${label[a.action] ?? a.action}: ${s.sale_no} ${s.party_name} ${rs(s.total)}`;
     if (a.action === 'sale.create') {
-      const items = (await d.query(`SELECT p.name, si.qty, si.unit_price, si.list_price FROM sale_items si JOIN products p ON p.id=si.product_id WHERE si.sale_id=$1`, [a.id])).rows;
-      body = items.map((i) => `${i.name} ×${n(i.qty)} @ ${rs(i.unit_price)}${Number(i.unit_price) < Number(i.list_price) ? ` (rate ${rs(i.list_price)})` : ''}`).join(', ');
+      const items = (await d.query(`SELECT p.name, p.unit, p.stock_qty, si.qty, si.unit_price, si.list_price FROM sale_items si JOIN products p ON p.id=si.product_id WHERE si.sale_id=$1`, [a.id])).rows;
+      body = items.map((i) => `${i.name} ×${n(i.qty)} @ ${rs(i.unit_price)}${Number(i.unit_price) < Number(i.list_price) ? ` (rate ${rs(i.list_price)})` : ''}, ${n(i.stock_qty)} ${i.unit} bacha`).join(', ');
+      if (x.pay_mode === 'cod') body += ' · COD, paisa baaki';
       high = items.some((i) => Number(i.unit_price) < Number(i.list_price));
     } else if (a.action === 'sale.credit') {
       body = `${rs(x.credit_amount)} · ${x.credit_utr ? `online UTR ${x.credit_utr}` : 'CASH'}`;

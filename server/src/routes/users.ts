@@ -8,7 +8,7 @@ import { publicUser } from './auth.js';
 
 export const usersRouter = Router();
 
-const roleEnum = z.enum(['owner', 'staff1', 'staff2', 'staff3', 'stock']);
+const roleEnum = z.enum(['owner', 'staff1', 'staff2', 'staff3', 'stock', 'seller']);
 
 // Everyone can see the active team list (needed for transfers); owner sees full details.
 usersRouter.get('/', requireAuth(), async (req, res) => {

@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { one, pool, q } from '../lib/db.js';
 import { requireAuth } from '../lib/auth.js';
 import { dayStats, priorityQueue } from '../lib/stats.js';
+import { sendPush, validEndpoint, vapid } from '../lib/webpush.js';
 import { addStream } from '../lib/notify.js';
 import { generateReport, reportToCsv, runDueJobs } from '../lib/reports.js';
 import crypto from 'node:crypto';
@@ -66,6 +67,21 @@ notificationsRouter.get('/', requireAuth(), async (req, res) => {
   );
   const unread = await one(`SELECT count(*)::int AS n FROM notifications WHERE user_id=$1 AND read_at IS NULL`, [req.user!.id]);
   res.json({ notifications: r.rows, unread: unread.n });
+});
+
+// Alerts on a closed phone (Web Push). Must stay above the '/:id/...' routes.
+notificationsRouter.get('/push/key', requireAuth('owner'), async (_req, res) => res.json({ key: (await vapid()).publicKey }));
+notificationsRouter.post('/push/subscribe', requireAuth('owner'), async (req, res) => {
+  const b = z.object({ endpoint: z.string().max(1000).refine(validEndpoint, 'Is browser ka notification service support nahi hai'), keys: z.object({ p256dh: z.string().min(10).max(200), auth: z.string().min(5).max(100) }) }).parse(req.body);
+  await q(
+    `INSERT INTO push_subscriptions(endpoint, user_id, session_id, p256dh, auth) VALUES ($1,$2,$3,$4,$5)
+     ON CONFLICT (endpoint) DO UPDATE SET user_id=$2, session_id=$3, p256dh=$4, auth=$5`,
+    [b.endpoint, req.user!.id, req.user!.session_id, b.keys.p256dh, b.keys.auth]);
+  res.json({ ok: true });
+});
+notificationsRouter.post('/push/test', requireAuth('owner'), async (req, res) => {
+  const sent = await sendPush(req.user!.id, { id: `test-${Date.now()}`, title: 'YAGAMI: notification chalu hai', body: 'Staff jab bhi sell daalega, aise hi khabar aayegi.', link: '/panel' });
+  res.json({ sent });
 });
 
 notificationsRouter.post('/:id/read', requireAuth(), async (req, res) => {

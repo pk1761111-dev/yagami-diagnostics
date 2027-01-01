@@ -28,7 +28,7 @@ export function Inventory() {
   const refresh = () => { reloadSum(); reloadItems(); setTick((t) => t + 1); };
   const [newSale, setNewSale] = useState(false);
   const [addItem, setAddItem] = useState(false);
-  const [openItem, setOpenItem] = useState<string | null>(null);
+  const [openItem, setOpenItem] = useState<string | null>(params.get('item'));
   const { user } = useSession();
   const manager = user!.role === 'owner' || user!.role === 'staff3';
   useEffect(() => {
@@ -199,7 +199,7 @@ function ProductForm({ p, onClose, onDone }: { p?: any; onClose: () => void; onD
   const owner = user!.role === 'owner';
   const [f, setF] = useState({
     name: p?.name ?? '', kind: p?.kind ?? 'finished', unit: p?.unit ?? 'pc', vehicle_model: p?.vehicle_model ?? '', location: p?.location ?? '',
-    sale_rate: p ? String(num(p.sale_rate)) : '', min_stock: p && num(p.min_stock) ? qtyFmt(p.min_stock) : '', opening_qty: '',
+    sale_rate: p ? String(num(p.sale_rate)) : '', cost_rate: p?.cost_rate != null ? String(num(p.cost_rate)) : '', min_stock: p && num(p.min_stock) ? qtyFmt(p.min_stock) : '', opening_qty: '',
   });
   const [more, setMore] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -212,6 +212,7 @@ function ProductForm({ p, onClose, onDone }: { p?: any; onClose: () => void; onD
     try {
       const body: any = { name: f.name, kind: ['meter', 'kg', 'roll'].includes(f.unit) ? 'raw' : f.kind, unit: f.unit, vehicle_model: f.vehicle_model, location: f.location, min_stock: f.min_stock || '0' };
       if (!rateLocked) body.sale_rate = f.sale_rate || '0';
+      if (!rateLocked && (p || f.cost_rate)) body.cost_rate = f.cost_rate || null;
       if (p) await api.patch(`/inventory/products/${p.id}`, body);
       else await api.post('/inventory/products', { ...body, ...(num(f.opening_qty) > 0 && { opening_qty: f.opening_qty }) });
       toast(p ? 'Item update ho gaya' : 'Item jud gaya');
@@ -228,6 +229,7 @@ function ProductForm({ p, onClose, onDone }: { p?: any; onClose: () => void; onD
             <input className="input" inputMode="decimal" value={f.sale_rate} onChange={set('sale_rate')} required disabled={rateLocked} placeholder="2500" />
           </Field>
         </div>
+        {!rateLocked && <Field label={`Laagat (₹ / ${f.unit})`} hint={<span className="hint">Aapko kitne mein padta hai. Profit isi se niklega. Staff ko nahi dikhta.</span>}><input className="input" inputMode="decimal" value={f.cost_rate} onChange={set('cost_rate')} /></Field>}
         {!p && <div className="alert info"><b>Total: {money(total)}</b> <span className="muted small">({f.opening_qty || 0} × {money(f.sale_rate || 0)})</span></div>}
         <button type="button" className="btn sm ghost mb" onClick={() => setMore(!more)}>{more ? '▲ Kam details' : '▼ Aur details (zaroori nahi)'}</button>
         {more && (
@@ -616,7 +618,13 @@ function CreditForm({ s, onClose, onDone }: { s: any; onClose: () => void; onDon
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     setBusy(true);
-    try { await api.post(`/inventory/sales/${s.id}/credit`, f); toast('Payment aa gaya · Hold khatam'); onDone(); } catch (err: any) { toast(err.message, 'err'); } finally { setBusy(false); }
+    try {
+      try { await api.post(`/inventory/sales/${s.id}/credit`, f); } catch (err: any) {
+        if (!err.details?.same_utr) throw err;
+        if (!confirm(`${err.message}. Courier ne dono ka paisa ek saath bheja hai?`)) return;
+        await api.post(`/inventory/sales/${s.id}/credit`, { ...f, same_utr_ok: true });
+      }
+      toast('Payment aa gaya · Hold khatam'); onDone(); } catch (err: any) { toast(err.message, 'err'); } finally { setBusy(false); }
   };
   return (
     <Modal title="Payment aaya" onClose={onClose}>

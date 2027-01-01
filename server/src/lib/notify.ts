@@ -1,6 +1,7 @@
 import type { Response } from 'express';
 import { pool, type Db } from './db.js';
 import { config } from '../config.js';
+import { sendPush } from './webpush.js';
 import { kickOutbox } from './whatsapp.js';
 
 // ---- Server-Sent Events hub (in-app real-time alerts) ----
@@ -53,7 +54,10 @@ export async function notify(db: Db, userIds: (string | null | undefined)[], n: 
     }
   }
   // Push after the surrounding transaction has had a chance to commit.
-  setImmediate(() => created.forEach((c) => push(c.userId, c.row)));
+  setImmediate(() => created.forEach((c) => {
+    push(c.userId, c.row);
+    if (!config.isTest) sendPush(c.userId, c.row).catch((e) => console.error('[push]', e?.message));
+  }));
   if (!config.isTest && created.length && (n.priority ?? 'normal') === 'high') kickOutbox();
 }
 
